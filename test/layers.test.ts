@@ -4,6 +4,33 @@ import type { StrokeWrite } from "../src/document/applyCommand";
 import type { DrawEvent } from "../src/recording/events";
 import { PlaybackTimeline } from "../src/recording/timeline";
 
+test("undo returns to the saved document state and another project starts its own history", () => {
+  const book = createDrawing(() => {});
+  book.ready.value = true;
+  book.addLayer();
+  const saved = book.contentState.value;
+  book.renameLayer("layer-2", "Ink");
+  const renamed = book.contentState.value;
+  book.undo();
+  expect(book.contentState.value).toBe(saved);
+  expect(book.revision()).toBeGreaterThan(renamed);
+  book.redo();
+  expect(book.contentState.value).toBe(renamed);
+  book.undo();
+  book.renameLayer("layer-2", "Pencil");
+  expect(book.contentState.value).toBeGreaterThan(renamed);
+  expect(book.canRedo.value).toBe(false);
+  const next = [{ id: "imported", name: "Paper", visible: true, opacity: 1, strokes: [] }];
+  expect(book.startDocument(next, "imported")).toBe(true);
+  expect(book.active.value).toBe("imported");
+  expect(book.canUndo.value).toBe(false);
+  book.undo();
+  expect(book.layers.value).toEqual(next);
+  const legacy = createDrawing(() => {});
+  legacy.restore({ layers: next, active: "imported", seq: 5, revision: 42 });
+  expect(legacy.contentState.value).toBe(42);
+});
+
 test("adding and duplicating use the first available layer number after deletions", () => {
   const book = createDrawing(() => {});
   book.ready.value = true;

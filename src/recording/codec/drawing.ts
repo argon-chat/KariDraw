@@ -116,7 +116,7 @@ function pointValue(pts: readonly number[], i: number, c: number) {
       return Math.max(0, Math.round(v - pts[6]!));
   }
 }
-function columns(w: Writer, p: readonly number[], stride: 2 | 7) {
+export function columns(w: Writer, p: readonly number[], stride: 2 | 7) {
   const n = p.length / stride;
   if (!Number.isInteger(n) || n > LIMITS.pointsPerStroke) bad("invalid point count");
   let flags = 0;
@@ -141,10 +141,11 @@ function columns(w: Writer, p: readonly number[], stride: 2 | 7) {
       }
     }
 }
-function readColumns(r: Reader, ctx: Context, stride: 2 | 7) {
+export function readColumns(r: Reader, ctx: Context, stride: 2 | 7, expectedCount?: number) {
   const flags = r.byte(),
     n = r.uint(LIMITS.pointsPerStroke);
-  if (flags >= 1 << stride || n > ctx.budget.points) bad("invalid point count");
+  if (flags >= 1 << stride || n > ctx.budget.points || (expectedCount !== undefined && n !== expectedCount))
+    bad("invalid point count");
   ctx.budget.points -= n;
   let used = 0;
   for (let c = 0; c < stride; c++) used += (flags >> c) & 1;
@@ -208,7 +209,7 @@ function readPng(r: Reader, w: number, h: number, ctx: Context) {
   }
   return bad("incomplete PNG");
 }
-function patch(w: Writer, p: RasterPatch) {
+export function patch(w: Writer, p: RasterPatch) {
   w.sint(q(p.x));
   w.sint(q(p.y));
   w.uint(p.width);
@@ -219,7 +220,7 @@ function patch(w: Writer, p: RasterPatch) {
   if (p.coveragePng) w.block(p.coveragePng);
   if (p.transform) for (const v of p.transform) w.float(v);
 }
-function readPatch(r: Reader, ctx: Context): RasterPatch {
+export function readPatch(r: Reader, ctx: Context): RasterPatch {
   const x = r.sint() / 16,
     y = r.sint() / 16,
     width = r.uint(LIMITS.patchSide),

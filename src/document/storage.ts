@@ -116,10 +116,11 @@ export function createDocumentStorage(snapshot: () => DocumentSnapshot) {
         return;
       }
       db = database;
-      const { prefs, snapshot, upgrades } = await readDocument(db);
+      const { prefs, snapshot, upgrades, migrateHeader } = await readDocument(db);
       if (closed) return;
       loadedPrefs = prefs;
       for (const upgrade of upgrades) persist(upgrade);
+      if (migrateHeader) persist();
       return snapshot;
     } catch {
       db?.close();

@@ -8,11 +8,13 @@ import EditorControls from "./components/EditorControls.vue";
 import EditorPanels from "./components/EditorPanels.vue";
 import PlayerTransport from "./components/PlayerTransport.vue";
 import ShortcutsSheet from "./components/ShortcutsSheet.vue";
+import ProjectDialog from "./components/ProjectDialog.vue";
 
 const {
   book,
   surface,
   session,
+  projects,
   canvas,
   showcase,
   chrome: { dark, sheet, notice },
@@ -33,9 +35,11 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
     :class="{ dark: playFrame?.ui.dark ?? dark, showcase }"
     :data-player="inPlayer"
     :data-recording="recordState"
+    :data-project-name="projects.name.value"
+    :data-project-dirty="projects.dirty.value"
     :aria-busy="documentBusy"
     @dragover.prevent
-    @drop="session.drop"
+    @drop="!projects.dialog.value && !projects.busy.value && session.drop($event)"
     :data-ready="ready && drawable ? 'true' : 'false'"
     :data-strokes="playFrame ? playFrame.layers.reduce((n, l) => n + l.strokes.length, 0) : strokeCount"
     :data-tool="mode"
@@ -48,66 +52,78 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
     :data-paper="paper"
     :data-symmetry="symmetry ? (symmetry.segments > 1 ? `radial-${symmetry.segments}` : 'mirror') : 'off'"
   >
-    <canvas
-      ref="canvas"
-      class="surface"
-      tabindex="0"
-      aria-label="Drawing canvas"
-      :style="{ cursor }"
-      @pointerdown="surface.handlers.down"
-      @pointermove="surface.handlers.move"
-      @pointerup="surface.handlers.up"
-      @pointercancel="surface.handlers.up"
-      @lostpointercapture="surface.handlers.lostCapture"
-      @pointerleave="surface.handlers.leave"
-      @wheel="surface.handlers.wheel"
-      @contextmenu.prevent
-    />
+    <div class="editor-content" :inert="!!projects.dialog.value || projects.busy.value">
+      <canvas
+        ref="canvas"
+        class="surface"
+        tabindex="0"
+        aria-label="Drawing canvas"
+        :style="{ cursor }"
+        @pointerdown="surface.handlers.down"
+        @pointermove="surface.handlers.move"
+        @pointerup="surface.handlers.up"
+        @pointercancel="surface.handlers.up"
+        @lostpointercapture="surface.handlers.lostCapture"
+        @pointerleave="surface.handlers.leave"
+        @wheel="surface.handlers.wheel"
+        @contextmenu.prevent
+      />
 
-    <div v-if="error" class="unsupported" role="alert">
-      <p class="unsupported-title">Drawing needs WebGPU</p>
-      <p class="unsupported-body">
-        {{ error }} Update the graphics driver, or run on a GPU with Direct3D 12, Metal or Vulkan.
-      </p>
-    </div>
-
-    <input
-      id="record-file"
-      type="file"
-      accept=".skev,application/x-skathi-draw-events"
-      style="display: none"
-      @change="session.fileInput"
-    />
-    <template v-if="!inPlayer || showcase">
-      <EditorTitlebar />
-      <EditorControls />
-      <EditorPanels />
-      <p class="hint" :class="{ shown: hint }" aria-hidden="true">Hold Space and drag to pan. Ctrl+scroll to zoom.</p>
-    </template>
-    <template v-if="inPlayer">
-      <div
-        v-if="playCursor"
-        class="play-cursor"
-        :style="{
-          left: playCursor.x + 'px',
-          top: playCursor.y + 'px',
-          width: 2 * Math.max(playCursor.r, showcase ? 6 : 0) + 'px',
-          height: 2 * Math.max(playCursor.r, showcase ? 6 : 0) + 'px',
-          borderColor: playCursor.color,
-        }"
-      >
-        <span v-if="!cleanPlayer && !showcase && isTool(playCursor.label)">{{ TOOL_INFO[playCursor.label].name }}</span>
+      <div v-if="error" class="unsupported" role="alert">
+        <p class="unsupported-title">Drawing needs WebGPU</p>
+        <p class="unsupported-body">
+          {{ error }} Update the graphics driver, or run on a GPU with Direct3D 12, Metal or Vulkan.
+        </p>
       </div>
-      <PlayerTransport v-if="!cleanPlayer && !showcase" :player="player" />
-    </template>
-    <p v-if="documentBusy || notice" class="notice pill" role="status">
-      {{ documentBusy ? "Applying changes…" : notice }}
-    </p>
 
-    <ShortcutsSheet v-if="sheet" @close="sheet = false" />
+      <input
+        id="record-file"
+        type="file"
+        accept=".skev,application/x-skathi-draw-events"
+        style="display: none"
+        @change="session.fileInput"
+      />
+      <template v-if="!inPlayer || showcase">
+        <EditorTitlebar />
+        <EditorControls />
+        <EditorPanels />
+        <p class="hint" :class="{ shown: hint }" aria-hidden="true">Hold Space and drag to pan. Ctrl+scroll to zoom.</p>
+      </template>
+      <template v-if="inPlayer">
+        <div
+          v-if="playCursor"
+          class="play-cursor"
+          :style="{
+            left: playCursor.x + 'px',
+            top: playCursor.y + 'px',
+            width: 2 * Math.max(playCursor.r, showcase ? 6 : 0) + 'px',
+            height: 2 * Math.max(playCursor.r, showcase ? 6 : 0) + 'px',
+            borderColor: playCursor.color,
+          }"
+        >
+          <span v-if="!cleanPlayer && !showcase && isTool(playCursor.label)">{{
+            TOOL_INFO[playCursor.label].name
+          }}</span>
+        </div>
+        <PlayerTransport v-if="!cleanPlayer && !showcase" :player="player" />
+      </template>
+      <p v-if="documentBusy || notice" class="notice pill" role="status">
+        {{ documentBusy ? "Applying changes…" : notice }}
+      </p>
 
-    <div v-if="tip" class="tip" :class="tip.place" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">
-      <span>{{ tipParts[0] }}</span><kbd v-if="tipParts[1]">{{ tipParts[1] }}</kbd>
+      <ShortcutsSheet v-if="sheet" @close="sheet = false" />
+
+      <div v-if="tip" class="tip" :class="tip.place" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }">
+        <span>{{ tipParts[0] }}</span><kbd v-if="tipParts[1]">{{ tipParts[1] }}</kbd>
+      </div>
     </div>
+    <ProjectDialog v-if="projects.dialog.value" />
   </main>
 </template>
+
+<style scoped>
+.editor-content {
+  position: absolute;
+  inset: 0;
+}
+</style>

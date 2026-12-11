@@ -12,6 +12,8 @@ export interface BrushPreset {
 export interface EditorCommand {
   id: string;
   title: string;
+  /** Keyboard shortcut displayed alongside the command. */
+  shortcut?: string;
   enabled?: () => boolean;
   run(): void | Promise<void>;
 }

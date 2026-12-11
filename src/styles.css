@@ -276,6 +276,9 @@ kbd.shortcut {
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
 }
+.pop-leave-active {
+  pointer-events: none;
+}
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 160ms ease;

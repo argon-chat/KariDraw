@@ -5,17 +5,7 @@ import type { useSketchbook } from "../sketchbook";
 import { toSvg } from "../export/svg";
 import type { usePreferences } from "./preferences";
 import type { useEditorChrome } from "./chrome";
-
-async function writeFile(handle: FileSystemFileHandle, blob: Blob) {
-  const writer = await handle.createWritable();
-  try {
-    await writer.write(blob);
-    await writer.close();
-  } catch (e) {
-    await writer.abort().catch(() => {});
-    throw e;
-  }
-}
+import { downloadBlob } from "../platform/fileWrites";
 
 export function useImageExport(
   book: ReturnType<typeof useSketchbook>,
@@ -37,18 +27,6 @@ export function useImageExport(
     busy.value = true;
     try {
       const svg = format === "svg";
-      const target =
-        action === "save"
-          ? await showSaveFilePicker({
-              id: "skathi-draw",
-              suggestedName: svg ? "Drawing.svg" : "Drawing.png",
-              types: [
-                svg
-                  ? { description: "SVG image", accept: { "image/svg+xml": [".svg"] } }
-                  : { description: "PNG image", accept: { "image/png": [".png"] } },
-              ],
-            })
-          : null;
       const background = format !== "transparent";
       const pattern = background && exportPattern.value && paper.value !== "plain";
       let blob: Blob | null;
@@ -67,9 +45,9 @@ export function useImageExport(
         blob = new Blob([text], { type: "image/svg+xml" });
       } else blob = await surface.exportPng(exportScale.value, background, pattern);
       if (!blob) return;
-      if (target) {
-        await writeFile(target, blob);
-        notify(`Saved ${target.name}`);
+      if (action === "save") {
+        const title = book.projectFile.value?.handle.name.replace(/\.kari$/i, "") || "Drawing";
+        downloadBlob(blob, title + (svg ? ".svg" : ".png"));
       } else {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
         notify("Copied to the clipboard");

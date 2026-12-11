@@ -1,13 +1,15 @@
-import { onBeforeUnmount, onMounted } from "vue";
+import { onBeforeUnmount, onMounted, shallowRef } from "vue";
 import { appWindow } from "skathi:app";
 import { sleep } from "skathi:time";
 import { createDrawing } from "./document/drawing";
 import { createDocumentStorage } from "./document/storage";
+import type { ProjectBinding } from "./document/fileBinding";
 
 export function useSketchbook() {
   const drawing = createDrawing((write) => storage.persist(write));
   const { snapshot, restore, ...book } = drawing;
-  const storage = createDocumentStorage(snapshot);
+  const projectFile = shallowRef<ProjectBinding>();
+  const storage = createDocumentStorage(() => ({ ...snapshot(), file: projectFile.value }));
   let disposed = false;
   let closing = false;
   let approved = false;
@@ -18,7 +20,10 @@ export function useSketchbook() {
   onMounted(async () => {
     const saved = await storage.open();
     if (disposed) return;
-    if (saved) restore(saved);
+    if (saved) {
+      restore(saved);
+      projectFile.value = saved.file;
+    }
     book.ready.value = true;
   });
 
@@ -73,6 +78,11 @@ export function useSketchbook() {
 
   return {
     ...book,
+    projectFile,
+    bindProject(binding?: ProjectBinding) {
+      projectFile.value = binding;
+      storage.persist();
+    },
     flush: storage.flush,
     prefs: storage.prefs,
     savePrefs: storage.savePrefs,

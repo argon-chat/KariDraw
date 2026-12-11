@@ -1,17 +1,25 @@
 <script setup lang="ts">
 import { useEditor } from "../editor/workspace";
 import { hideTip, showTip } from "../tooltip";
-import Icon from "./Icon.vue";
+import Icon, { type IconName } from "./Icon.vue";
 import { PAPERS, PAPER_INFO } from "../model";
 import type { EditorCommand } from "../editor/extensions";
 const {
   book,
+  projects,
   chrome: { open, openFrom, sheet, notify },
   session,
   prefs: { paper },
   extensions: { commands },
 } = useEditor();
 const { strokeCount, documentBusy } = book;
+const icons: Record<string, IconName> = {
+  "karidraw/new-drawing": "page",
+  "karidraw/open-project": "folder",
+  "karidraw/save-project": "save",
+  "karidraw/save-project-as": "copy",
+  "karidraw/load-sample": "flower",
+};
 async function run(command: EditorCommand) {
   if (command.enabled && !command.enabled()) return;
   open.value = null;
@@ -29,6 +37,9 @@ function clear() {
 
 <template>
   <div class="popover pill menu" role="menu" aria-label="More">
+    <p class="document-name" :title="projects.name.value">
+      {{ projects.name.value }}<span v-if="projects.dirty.value" aria-label="Unsaved changes"> •</span>
+    </p>
     <button
       v-for="command in commands"
       :key="command.key"
@@ -39,8 +50,8 @@ function clear() {
       :disabled="command.enabled ? !command.enabled() : false"
       @click="run(command)"
     >
-      <Icon v-if="command.key === 'karidraw/new-drawing'" name="page" :size="16" />
-      <Icon v-if="command.key === 'karidraw/load-sample'" name="flower" :size="16" />{{ command.title }}
+      <Icon v-if="icons[command.key]" :name="icons[command.key]!" :size="16" />{{ command.title }}
+      <kbd v-if="command.shortcut" class="shortcut">{{ command.shortcut }}</kbd>
     </button>
     <i class="rule" />
     <button id="menu-recording" class="item" @click="openFrom('recording', 'recording')">
@@ -80,6 +91,20 @@ function clear() {
 </template>
 
 <style scoped>
+.menu {
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+}
+.menu > * {
+  flex-shrink: 0;
+}
+.document-name {
+  margin: 4px 10px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 .papers {
   margin: 2px 4px 4px;
 }

@@ -3,6 +3,19 @@ import { eventsChunk, decodeRecording, joinBytes, metaChunk, recordingHeader, en
 import { transformStroke } from "../src/geometry";
 import { Mesh, tessellate } from "../src/ink";
 import { canonicalStroke } from "../src/precision";
+import type { Stroke } from "../src/model";
+
+test("legacy recovery rewrites only strokes with off-grid samples or settings", () => {
+  const ink: Stroke = { seq: 1, tool: "pen", color: "ink", width: 3, points: [0, 0, 1, 0, 0, 0, 0] };
+  expect(canonicalStroke(ink)).toBe(ink);
+  const old = { ...ink, opacity: 0.1, points: [0.012, 2, 0.3, 0, 0, 0, 17], contours: [[0, 0, 1.21, 2, 0, 2]] };
+  const migrated = canonicalStroke(old);
+  expect(migrated.points[0]).toBe(0);
+  expect(migrated.points[6]).toBe(0);
+  expect(migrated.contours?.[0]?.[2]).toBe(1.1875);
+  expect(canonicalStroke(migrated)).toBe(migrated);
+  expect(old.points[0]).toBe(0.012);
+});
 
 test("an off-grid spray transform round-trips with byte-identical particles", async () => {
   const points = Array.from({ length: 96 }, (_, i) => [

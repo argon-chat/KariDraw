@@ -3,14 +3,17 @@ import { canonicalStroke, fraction16 } from "../precision";
 import { upgradeRaster } from "../platform/rasterImages";
 import type { StrokeWrite } from "./applyCommand";
 import type { DocumentSnapshot } from "./drawing";
+import { isProjectBinding, type ProjectBinding } from "./fileBinding";
 
 interface StrokeRecord extends Stroke {
   layer: string;
 }
 
 interface DocumentRecord {
-  version: 1;
+  version: 1 | 2;
   revision?: number;
+  state?: number;
+  file?: ProjectBinding;
   layers: (Omit<Layer, "strokes" | "opacity"> & { opacity?: number })[];
   active: string;
   seq: number;
@@ -43,7 +46,7 @@ function strokeRecord(v: unknown): v is StrokeRecord {
 function documentRecord(v: unknown): v is DocumentRecord {
   return (
     record(v) &&
-    v.version === 1 &&
+    (v.version === 1 || v.version === 2) &&
     typeof v.active === "string" &&
     Number.isInteger(v.seq) &&
     Array.isArray(v.layers) &&
@@ -86,12 +89,11 @@ export function openBook(): Promise<IDBDatabase> {
 
 export function documentHeader(snapshot: DocumentSnapshot): DocumentRecord {
   return {
-    version: 1,
+    version: 2,
     revision: snapshot.revision,
-    layers: snapshot.layers.map(({ strokes: _strokes, ...properties }) => ({
-      ...properties,
-      opacity: fraction16(properties.opacity),
-    })),
+    state: snapshot.state,
+    ...(snapshot.file && { file: snapshot.file }),
+    layers: snapshot.layers.map(({ strokes: _strokes, ...properties }) => properties),
     active: snapshot.active,
     seq: snapshot.seq,
   };
@@ -110,7 +112,8 @@ export async function readDocument(database: IDBDatabase) {
   const layers = doc.layers.map((layer) => {
     const strokes = byLayer.get(layer.id) ?? [];
     byLayer.set(layer.id, strokes);
-    return { ...layer, opacity: fraction16(layer.opacity ?? 1), strokes };
+    const opacity = layer.opacity ?? 1;
+    return { ...layer, opacity: doc.version === 1 ? fraction16(opacity) : opacity, strokes };
   });
   let top = doc.seq;
   for (const row of rows) {
@@ -120,11 +123,22 @@ export async function readDocument(database: IDBDatabase) {
     const strokes = byLayer.get(layer);
     if (!strokes) continue;
     const upgraded = await upgradeRaster(stroke);
-    const canonical = canonicalStroke(upgraded);
-    strokes.push(canonical);
-    if (upgraded !== stroke) upgrades.push({ kind: "put", layer, stroke: canonical });
+    const restored = doc.version === 1 ? canonicalStroke(upgraded) : upgraded;
+    strokes.push(restored);
+    if (restored !== stroke) upgrades.push({ kind: "put", layer, stroke: restored });
   }
   for (const strokes of byLayer.values()) strokes.sort((a, b) => a.seq - b.seq);
   const active = byLayer.has(doc.active) ? doc.active : layers[0]!.id;
-  return { prefs, upgrades, snapshot: { layers, active, seq: top, revision: doc.revision ?? 0 } };
+  const revision = doc.revision ?? 0;
+  const state =
+    typeof doc.state === "number" && Number.isSafeInteger(doc.state) && doc.state >= 0 && doc.state <= revision
+      ? doc.state
+      : revision;
+  const file = isProjectBinding(doc.file) ? doc.file : undefined;
+  return {
+    prefs,
+    upgrades,
+    migrateHeader: doc.version === 1,
+    snapshot: { layers, active, seq: top, revision, state, file },
+  };
 }

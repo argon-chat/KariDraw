@@ -19,3 +19,11 @@ Skathi объединяет несколько измерений пера в о
 ## Проверка закрытия окна
 
 В тестовом хосте на Windows вызов `locator("#window-close").click({ real: true })` не закрыл окно с `--window-control: close`. Тот же процесс получил штатное событие `close-requested` от `Process.CloseMainWindow()`. Нативный тест посылает это сообщение только собственному процессу и проверяет восстановление при новом запуске. Программный `window.close()` пропускает отменяемое событие, необходимое для ожидания записи в IndexedDB. [Закрытие приложения](https://skathi.land/guides/closing-and-background/)
+
+## Перезапись файла документа
+
+В Windows-хосте 0.12.0 подтверждение существующего файла в `showSaveFilePicker()` обнуляет его сразу. В отдельном профиле `@skathi-native/test` выбор файла с 19 байтами оставил на диске 0 байт ещё до вызова `createWritable()`. После `write()` и `abort()` файл остался пустым. Описанная в документации замена файла при `close()` относится к работе самого потока. [File System Access](https://skathi.land/web-platform/file-system-access/)
+
+Для сохранения под новым именем проверена связка из имени файла и системного выбора папки через `showDirectoryPicker({ mode: "readwrite" })`. Вызов `directory.getFileHandle(name, { create: true })` создаёт отсутствующий файл и сохраняет содержимое существующего. Для существующего файла исходные 19 байт оставались на диске после `createWritable()`, `write()` и `abort()`. Повторная запись с `close()` заменила их четырьмя новыми байтами. Тот же результат получен для файла, открытого через `showOpenFilePicker()`. `appFiles.getPathForFile(directory)` вернул абсолютный путь к выбранной папке. Модуль `skathi:fs` проверяет свои права отдельно. В этой папке `fs.write` с `{ atomic: true }` для существующего файла и с `{ atomic: true, exclusive: true }` для нового вернул `EFORBIDDEN`.
+
+После перезапуска с тем же профилем IndexedDB вернул сохранённый `FileSystemFileHandle`. До первого действия пользователя разрешения чтения и записи имели статус `prompt`, вызов `getFile()` вернул `NotAllowedError`, а `requestPermission()` — `SecurityError`. Из обработчика нажатия кнопки `requestPermission({ mode: "readwrite" })` вернул `granted`, после чего тот же дескриптор снова позволил читать и сохранять файл. [Восстановление дескриптора из IndexedDB](https://skathi.land/web-platform/file-system-access/)

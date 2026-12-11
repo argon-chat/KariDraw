@@ -13,7 +13,6 @@ import {
 } from "../model";
 import type { DrawUi } from "../recording/events";
 import { useRecordingSession } from "../recording/session";
-import { poppyStudy } from "../sample";
 import { useSketchbook } from "../sketchbook";
 import { useSurface } from "../surface";
 import { useEditorChrome } from "./chrome";
@@ -22,6 +21,7 @@ import { useImageExport } from "./imageExport";
 import { canonicalColor } from "./palette";
 import { applyToolSettings, usePreferences } from "./preferences";
 import { useShortcuts } from "./shortcuts";
+import { useProjectFiles } from "./projectFiles";
 
 function createEditor() {
   const book = useSketchbook();
@@ -95,6 +95,7 @@ function createEditor() {
     };
   });
   const images = useImageExport(book, surface, prefs, chrome);
+  const projects = useProjectFiles(book, surface, paper, session, chrome);
 
   function setMode(next: Mode) {
     if (next === "shape" && mode.value === "shape") {
@@ -131,6 +132,7 @@ function createEditor() {
     open.value = null;
   }
   const paintTools = ["bucket", "lasso-fill", "airbrush", "smudge", "spray"] as const;
+  const mod = navigator.platform === "MacIntel" ? "⌘" : "Ctrl+";
   const dispose = extensions.register({
     id: "karidraw",
     brushes: paintTools.map((tool) => ({ id: tool, title: TOOL_INFO[tool].name, tool })),
@@ -138,21 +140,32 @@ function createEditor() {
       {
         id: "new-drawing",
         title: "New drawing",
-        enabled: () => !book.documentBusy.value,
-        run() {
-          book.replace([{ id: "layer-1", name: "Layer 1", visible: true, opacity: 1, strokes: [] }]);
-          surface.home();
-        },
+        shortcut: mod + "N",
+        enabled: () => projects.available.value,
+        run: projects.newDrawing,
       },
       {
-        id: "load-sample",
-        title: "Load sample",
-        enabled: () => !book.documentBusy.value,
-        run() {
-          book.replace(poppyStudy(book.nextSeq));
-          surface.fitContent();
-        },
+        id: "open-project",
+        title: "Open drawing…",
+        shortcut: mod + "O",
+        enabled: () => projects.canOpen.value,
+        run: projects.open,
       },
+      {
+        id: "save-project",
+        title: "Save",
+        shortcut: mod + "S",
+        enabled: () => projects.available.value,
+        run: () => projects.save(),
+      },
+      {
+        id: "save-project-as",
+        title: "Save as…",
+        shortcut: mod + "Shift+S",
+        enabled: () => projects.available.value,
+        run: () => projects.save(true),
+      },
+      { id: "load-sample", title: "Load sample", enabled: () => projects.available.value, run: projects.loadSample },
     ],
   });
   onBeforeUnmount(dispose);
@@ -168,6 +181,7 @@ function createEditor() {
     showcase,
     controls,
     images,
+    projects,
     brushTool,
     setMode,
     setSymmetry,

@@ -4,14 +4,38 @@ import type { Layer, Stroke } from "../model";
 import { fraction16 } from "../precision";
 import { applyCommand, type PersistDocument } from "./applyCommand";
 import { commandMutation, type Command, type Properties, type Copies, type AtomicCommand } from "./commands";
+import type { ProjectBinding } from "./fileBinding";
 
 export interface DocumentSnapshot extends DrawSnapshot {
   revision: number;
   seq: number;
+  state?: number;
+  file?: ProjectBinding;
+}
+
+interface HistoryStep {
+  command: Command;
+  before: number;
+  after: number;
 }
 
 const HISTORY = 200;
 const blank = (n: number): Layer => ({ id: `layer-${n}`, name: `Layer ${n}`, visible: true, opacity: 1, strokes: [] });
+
+export function isBlankDrawing(layers: readonly Layer[]) {
+  const layer = layers[0];
+  return (
+    layers.length === 1 &&
+    layer?.id === "layer-1" &&
+    layer.name === "Layer 1" &&
+    layer.visible &&
+    layer.opacity === 1 &&
+    !layer.clipping &&
+    !layer.alphaLocked &&
+    (!layer.blendMode || layer.blendMode === "normal") &&
+    !layer.strokes.length
+  );
+}
 
 /** Editable drawing and its bounded history, shared by every document tool. */
 export function createDrawing(persist: PersistDocument) {
@@ -24,8 +48,9 @@ export function createDrawing(persist: PersistDocument) {
   const active = ref("layer-1");
   const ready = ref(false);
   const documentBusy = ref(false);
-  const done = shallowRef<readonly Command[]>([]);
-  const undone = shallowRef<readonly Command[]>([]);
+  const done = shallowRef<readonly HistoryStep[]>([]);
+  const undone = shallowRef<readonly HistoryStep[]>([]);
+  const contentState = ref(0);
   const canUndo = computed(() => done.value.length > 0);
   const canRedo = computed(() => undone.value.length > 0);
   const strokeCount = computed(() => layers.value.reduce((n, l) => n + l.strokes.length, 0));
@@ -42,28 +67,33 @@ export function createDrawing(persist: PersistDocument) {
   function run(c: Command, stroke = false) {
     if (!ready.value || documentBusy.value) return;
     apply(c, true);
-    done.value = [...done.value.slice(1 - HISTORY), c];
+    const step: HistoryStep = { command: c, before: contentState.value, after: ++revision };
+    contentState.value = step.after;
+    done.value = [...done.value.slice(1 - HISTORY), step];
     undone.value = [];
-    revision++;
     publish(c, "do", stroke);
   }
 
   function undo() {
-    const c = done.value.at(-1);
-    if (!c || documentBusy.value) return;
+    const step = done.value.at(-1);
+    if (!step || documentBusy.value) return;
+    const c = step.command;
     apply(c, false);
     done.value = done.value.slice(0, -1);
-    undone.value = [...undone.value, c];
+    undone.value = [...undone.value, step];
+    contentState.value = step.before;
     revision++;
     publish(c, "undo");
   }
 
   function redo() {
-    const c = undone.value.at(-1);
-    if (!c || documentBusy.value) return;
+    const step = undone.value.at(-1);
+    if (!step || documentBusy.value) return;
+    const c = step.command;
     apply(c, true);
     undone.value = undone.value.slice(0, -1);
-    done.value = [...done.value, c];
+    done.value = [...done.value, step];
+    contentState.value = step.after;
     revision++;
     publish(c, "redo");
   }
@@ -236,13 +266,18 @@ export function createDrawing(persist: PersistDocument) {
     persist();
   }
 
-  function replace(after: readonly Layer[]) {
-    after = after.map((l) => {
-      const opacity = fraction16(l.opacity);
-      return l.opacity === opacity ? l : { ...l, opacity };
-    });
+  function replaceLayers(after: readonly Layer[]) {
     for (const l of after) for (const s of l.strokes) seq = Math.max(seq, s.seq + 1);
     run({ kind: "replace", before: layers.value, after });
+  }
+
+  function replace(after: readonly Layer[]) {
+    replaceLayers(
+      after.map((l) => {
+        const opacity = fraction16(l.opacity);
+        return l.opacity === opacity ? l : { ...l, opacity };
+      }),
+    );
   }
 
   function recoverDocument(after: readonly Layer[], activeId: string, lastRevision: number) {
@@ -250,8 +285,18 @@ export function createDrawing(persist: PersistDocument) {
     apply({ kind: "replace", before: layers.value, after }, true);
     selectLayer(activeId);
     revision = lastRevision;
+    contentState.value = lastRevision;
     done.value = [];
     undone.value = [];
+  }
+
+  function startDocument(after: readonly Layer[], activeId: string) {
+    if (!ready.value || documentBusy.value) return false;
+    replaceLayers(after);
+    selectLayer(activeId);
+    done.value = [];
+    undone.value = [];
+    return true;
   }
 
   function clear() {
@@ -266,6 +311,7 @@ export function createDrawing(persist: PersistDocument) {
     documentBusy,
     canUndo,
     canRedo,
+    contentState,
     strokeCount,
     nextSeq,
     addStrokes,
@@ -285,17 +331,25 @@ export function createDrawing(persist: PersistDocument) {
     },
     selectLayer,
     replace,
+    startDocument,
     recoverDocument,
     clear,
     undo,
     redo,
     revision: () => revision,
-    snapshot: (): DocumentSnapshot => ({ layers: layers.value, active: active.value, seq, revision }),
+    snapshot: (): DocumentSnapshot => ({
+      layers: layers.value,
+      active: active.value,
+      seq,
+      revision,
+      state: contentState.value,
+    }),
     restore(saved: DocumentSnapshot) {
       layers.value = saved.layers;
       active.value = saved.active;
       seq = saved.seq;
       revision = saved.revision;
+      contentState.value = saved.state ?? saved.revision;
     },
   };
 }

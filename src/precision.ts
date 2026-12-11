@@ -24,26 +24,54 @@ export function canonicalPoint(
   ];
 }
 
-/** Normalize existing document strokes at import. Live samples already use the same grid. */
+/** Migrate a legacy stroke, retaining its identity when its persisted row is already on the grid. */
 export function canonicalStroke(stroke: Stroke): Stroke {
   const a = stroke.points;
-  const points: number[] = [];
+  let points: number[] | undefined;
   const origin = a[6] ?? 0;
-  for (let i = 0; i < a.length; i += STRIDE)
-    points.push(
-      ...canonicalPoint(
-        a[i]!,
-        a[i + 1]!,
-        a[i + 2]!,
-        a[i + 3]!,
-        a[i + 4]!,
-        a[i + 5]!,
-        Math.max(points.at(-1) ?? 0, a[i + 6]! - origin),
-      ),
+  let previousTime = 0;
+  for (let i = 0; i < a.length; i += STRIDE) {
+    const sample = canonicalPoint(
+      a[i]!,
+      a[i + 1]!,
+      a[i + 2]!,
+      a[i + 3]!,
+      a[i + 4]!,
+      a[i + 5]!,
+      Math.max(previousTime, a[i + 6]! - origin),
     );
-  const result = { ...stroke, points };
-  for (const key of ["density", "scatter", "opacity", "hardness"] as const)
-    if (stroke[key] !== undefined) result[key] = fraction16(stroke[key]);
-  if (stroke.contours) result.contours = stroke.contours.map((ring) => ring.map(coordinate16));
-  return result;
+    previousTime = sample[6];
+    if (!points) {
+      for (let j = 0; j < STRIDE; j++)
+        if (sample[j] !== a[i + j]) {
+          points = a.slice(0, i);
+          break;
+        }
+    }
+    points?.push(...sample);
+  }
+  const result = { ...stroke, points: points ?? a };
+  let changed = points !== undefined;
+  for (const key of ["density", "scatter", "opacity", "hardness"] as const) {
+    const value = stroke[key];
+    if (value !== undefined && value !== fraction16(value)) {
+      result[key] = fraction16(value);
+      changed = true;
+    }
+  }
+  if (stroke.contours) {
+    let rings: number[][] | undefined;
+    for (const [i, ring] of stroke.contours.entries()) {
+      if (ring.every(onGrid)) continue;
+      rings ??= [...stroke.contours];
+      rings[i] = ring.map(coordinate16);
+    }
+    if (rings) {
+      result.contours = rings;
+      changed = true;
+    }
+  }
+  return changed ? result : stroke;
 }
+
+const onGrid = (value: number) => coordinate16(value) === value;

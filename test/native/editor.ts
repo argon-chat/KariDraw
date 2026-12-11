@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launch, readPng, skExpect, type SkApp } from "@skathi-native/test";
+import { launch, readPng, type SkApp } from "@skathi-native/test";
+import { exportImageAs } from "./exports";
 import { checkLayerOrder } from "./layers";
+import { checkProjectRecovery, checkProjects } from "./projects";
 
 // Drives a real Skathi window. The disposable profile also lets a second launch verify persistence.
 const profile = await mkdtemp(join(tmpdir(), "karidraw-editor-"));
@@ -11,18 +13,6 @@ const packaged = process.argv.includes("--packaged") ? { packaged: "KariDraw", e
 const start = (window: [number, number]) =>
   launch({ app: ".", label: "editor", window, scale: 1, env: { SK_DATA_DIR: profile }, ...packaged });
 let app: SkApp | undefined;
-
-async function saveAs(editor: SkApp, format: "transparent" | "svg", name: string) {
-  await editor.locator("#export").click();
-  await editor.locator("#format-" + format).click();
-  await editor.locator("#export-save").click();
-  const dialog = await editor.waitForDialog();
-  assert.equal(dialog.kind, "save");
-  const path = join(profile, name);
-  await editor.answerDialog(dialog.id, path);
-  await skExpect(editor.locator(".notice")).toHaveText("Saved " + name);
-  return path;
-}
 
 async function exercise(editor: SkApp) {
   const click = (id: string) => editor.locator("#" + id).click();
@@ -67,7 +57,7 @@ async function exercise(editor: SkApp) {
   await pen("move", 260, 415);
   await pen("up", 260, 305, 0);
   await ready('[data-strokes="2"][data-last-tool="lasso-fill"]');
-  const saved = readPng(await saveAs(editor, "transparent", "drawing.png"));
+  const saved = readPng(await exportImageAs(editor, "transparent", join(profile, "drawing.png")));
   const painted = saved.count(
     { x: 0, y: 0, w: saved.width, h: saved.height },
     (_, [r, g, b]) => b > 180 && b > r + 60 && b > g + 40,
@@ -91,7 +81,10 @@ async function exercise(editor: SkApp) {
   await click("swatch-2");
   await ready('[data-color="#FF5A52"]');
   await editor.expectNoErrors();
-  // The host's normal close path flushes the last colour, even before the autosave timer fires.
+}
+
+async function closeNormally(editor: SkApp) {
+  // Closing through the OS flushes recent edits and the binding to the editable file.
   // Devtools pointer injection does not send the Win32 non-client caption message.
   const close = Bun.spawn([
     "powershell.exe",
@@ -114,12 +107,13 @@ async function exercise(editor: SkApp) {
 try {
   app = await start([1200, 800]);
   await exercise(app);
+  await closeNormally(app);
   await app.close();
   app = await start([520, 600]);
   await app
     .locator('#draw[data-ready="true"][data-active-layer="layer-2"][data-strokes="3"][data-color="#FF5A52"]')
     .waitFor();
-  const svg = await readFile(await saveAs(app, "svg", "drawing.svg"), "utf8");
+  const svg = await readFile(await exportImageAs(app, "svg", join(profile, "drawing.svg")), "utf8");
   assert.ok(
     svg.includes("data:image/png;base64,") && svg.includes("<mask"),
     "Reloaded smudge includes its PNG and coverage mask in SVG",
@@ -132,8 +126,16 @@ try {
   await app.locator("#paint-tools").click();
   await app.locator("#paint-karidraw-spray").click();
   await app.locator('#draw[data-tool="spray"]').waitFor();
+  await checkProjects(app, profile);
   await app.expectNoErrors();
-  console.log("Native editor passed at both window sizes, including pen input, GPU export and reopening the drawing.");
+  await closeNormally(app);
+  await app.close();
+  app = await start([520, 600]);
+  await checkProjectRecovery(app, profile);
+  await app.expectNoErrors();
+  console.log(
+    "Native editor passed at both window sizes, including pen input, GPU export, recovery and editable projects.",
+  );
 } catch (error) {
   console.error(error);
   if (app && !app.closed)

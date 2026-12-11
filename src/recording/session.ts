@@ -8,6 +8,8 @@ import { createPlayer, type PlayerFrame } from "./player";
 import type { View } from "../renderer";
 import type { useSketchbook } from "../sketchbook";
 import type { useSurface } from "../surface";
+import { isBlankDrawing } from "../document/drawing";
+import { downloadBlob } from "../platform/fileWrites";
 
 interface Options {
   book: ReturnType<typeof useSketchbook>;
@@ -189,17 +191,7 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
   const start = (metadata = { title: title.value, author: author.value }) =>
     task(async () => {
       const { layers, active } = book;
-      const first = layers.value[0];
-      const empty =
-        layers.value.length === 1 &&
-        first?.id === "layer-1" &&
-        first.name === "Layer 1" &&
-        first.visible &&
-        first.opacity === 1 &&
-        !first.clipping &&
-        !first.alphaLocked &&
-        (!first.blendMode || first.blendMode === "normal") &&
-        !first.strokes.length;
+      const empty = isBlankDrawing(layers.value);
       known = new WeakSet();
       recordedUi = { paper: ui.value.paper ?? "plain", dark: ui.value.dark ?? false, active: active.value };
       await rec.start(
@@ -278,19 +270,7 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
         await decodeRecording(data, undefined, { requireComplete: true });
         const filename = (title.value.trim() || "Drawing") + ".skev";
         const blob = new Blob([data], { type: RECORDING_MIME });
-        // Skathi's save picker truncates the selected file on return. A download stages the
-        // complete blob in a sibling file and replaces the destination only after writing it.
-        const link = document.createElement("a");
-        const url = URL.createObjectURL(blob);
-        try {
-          link.setAttribute("href", url);
-          link.setAttribute("download", filename);
-          document.body.appendChild(link);
-          link.click();
-        } finally {
-          link.remove();
-          URL.revokeObjectURL(url);
-        }
+        downloadBlob(blob, filename);
         saveStatus.value = "Prepared " + filename + " for export.";
       } catch (e) {
         saveError.value = e instanceof Error ? e.message : "Could not prepare the recording for export.";
