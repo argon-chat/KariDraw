@@ -1,0 +1,252 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { TOOL_INFO, NIBS, PAINT_TOOLS, type Color, type Tool } from "../model";
+import { hideTip, showTip } from "../tooltip";
+import Icon from "./Icon.vue";
+import ToolGlyph from "./ToolGlyph.vue";
+import ColourDock from "./ColourDock.vue";
+
+const props = defineProps<{
+  tool: Tool | null;
+  color: Color;
+  recents: readonly Color[];
+  ink: string;
+  /** The tool whose size and opacity the brush button shows. */
+  brushTool: Tool;
+  size: number;
+  opacity: number;
+  open: string | null;
+}>();
+const emit = defineEmits<{ tool: [Tool]; color: [Color]; paint: [Event]; brush: [Event]; palette: [Event] }>();
+
+const hex = (c: Color) => (c === "ink" ? props.ink : c);
+const quickPaint = ["bucket", "lasso-fill"] as const;
+const paintTool = computed(() => PAINT_TOOLS.find((t) => t === props.tool));
+const dot = computed(() => {
+  const { min, max } = TOOL_INFO[props.brushTool];
+  const u = Math.sqrt((props.size - min) / Math.max(1, max - min));
+  return Math.round(4 + Math.min(1, Math.max(0, u)) * 22);
+});
+const sizeText = computed(() => (props.size < 10 ? props.size.toFixed(1) : String(Math.round(props.size))));
+</script>
+
+<template>
+  <div class="toolbar pill" role="toolbar" aria-label="Drawing tools">
+    <div class="tools" role="radiogroup" aria-label="Tool">
+      <button
+        v-for="(t, i) in NIBS"
+        :key="t"
+        :id="`tool-${t}`"
+        class="tool"
+        :class="{ selected: t === tool }"
+        role="radio"
+        :aria-checked="t === tool"
+        :aria-label="TOOL_INFO[t].name"
+        @click="emit('tool', t)"
+        @pointerenter="showTip($event, `${TOOL_INFO[t].name}  ${i + 1} or ${TOOL_INFO[t].key}`)"
+        @focus="showTip($event, `${TOOL_INFO[t].name}  ${i + 1} or ${TOOL_INFO[t].key}`)"
+        @pointerleave="hideTip"
+        @blur="hideTip"
+      >
+        <ToolGlyph :tool="t" :tip="t === 'eraser' ? '#D8B9BF' : hex(color)" :band="t === tool ? hex(color) : null" />
+      </button>
+    </div>
+    <div class="tools paint-items" role="radiogroup" aria-label="Painting tool">
+      <button
+        v-for="t in quickPaint"
+        :key="t"
+        :id="`tool-${t}`"
+        class="tool"
+        :class="{ selected: t === tool }"
+        role="radio"
+        :aria-checked="t === tool"
+        :aria-label="TOOL_INFO[t].name"
+        @click="emit('tool', t)"
+        @pointerenter="showTip($event, `${TOOL_INFO[t].name}  ${TOOL_INFO[t].key}`)"
+        @focus="showTip($event, `${TOOL_INFO[t].name}  ${TOOL_INFO[t].key}`)"
+        @pointerleave="hideTip"
+        @blur="hideTip"
+      >
+        <ToolGlyph :tool="t" :tip="hex(color)" :band="t === tool ? hex(color) : null" />
+      </button>
+    </div>
+    <span class="anchor paint-anchor">
+      <button
+        id="paint-tools"
+        class="icon-button"
+        :class="{ on: open === 'paint' || (paintTool && !quickPaint.some((t) => t === paintTool)) }"
+        aria-label="Painting tools"
+        :aria-expanded="open === 'paint'"
+        @click="emit('paint', $event)"
+        @pointerenter="showTip($event, paintTool ? TOOL_INFO[paintTool].name : 'Painting tools')"
+        @pointerleave="hideTip"
+      >
+        <Icon :name="paintTool ?? 'more'" :size="23" />
+      </button>
+    </span>
+    <i class="divider" />
+    <ColourDock
+      :color="color"
+      :ink="ink"
+      :recents="recents"
+      :open="open === 'palette'"
+      @color="(c) => emit('color', c)"
+      @palette="(e) => emit('palette', e)"
+    />
+    <i class="divider" />
+    <span class="anchor brush-anchor">
+      <button
+        id="brush-settings"
+        class="brush"
+        :class="{ open: open === 'brush' }"
+        aria-label="Brush settings"
+        :aria-expanded="open === 'brush'"
+        @click="emit('brush', $event)"
+        @pointerenter="showTip($event, 'Size and opacity  [ ]  { }')"
+        @focus="showTip($event, 'Size and opacity  [ ]  { }')"
+        @pointerleave="hideTip"
+        @blur="hideTip"
+      >
+        <span class="well">
+          <span
+            class="dot"
+            :class="{ eraser: brushTool === 'eraser' }"
+            :style="{
+              width: `${dot}px`,
+              height: `${dot}px`,
+              borderRadius: `${dot / 2}px`,
+              backgroundColor: brushTool === 'eraser' ? 'transparent' : hex(color),
+              opacity: brushTool === 'eraser' ? 1 : Math.max(0.15, opacity),
+            }"
+          />
+        </span>
+        <span class="caption"
+          >{{ sizeText }}<template v-if="opacity < 1"> · {{ Math.round(opacity * 100) }}%</template></span
+        >
+      </button>
+    </span>
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  height: 80px;
+  display: flex;
+  align-items: stretch;
+  padding: 0 14px 0 18px;
+  gap: 16px;
+  border-radius: 22px;
+  overflow: hidden;
+}
+.tools {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 0 2px;
+}
+.tool {
+  width: 28px;
+  height: 72px;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 7px 7px 0 0;
+  transform: translateY(25px);
+  transition: transform 150ms ease-out;
+  cursor: pointer;
+}
+.tool:hover {
+  transform: translateY(21px);
+}
+.tool.selected {
+  transform: translateY(11px);
+}
+.paint-items {
+  margin-left: -4px;
+}
+.anchor.paint-anchor {
+  display: flex;
+}
+@media (max-width: 760px) {
+  .paint-items {
+    display: none;
+  }
+}
+.tool:focus-visible {
+  outline: 2px solid #ffffffd0;
+  outline-offset: 2px;
+}
+.divider {
+  width: 1px;
+  margin: 20px 0;
+  background: #ffffff1c;
+}
+.anchor {
+  display: flex;
+  align-items: center;
+}
+.brush-anchor {
+  align-self: center;
+}
+.brush {
+  width: 56px;
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.brush:hover,
+.brush.open {
+  background: #ffffff14;
+}
+.brush:focus-visible {
+  outline: 2px solid #ffffffd0;
+  outline-offset: 1px;
+}
+.well {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dot {
+  box-shadow: 0 0 0 1px #ffffff2e;
+}
+.dot.eraser {
+  box-shadow: inset 0 0 0 1.5px #f2f2f4b0;
+}
+.caption {
+  font-size: 11px;
+  color: #f2f2f4a6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .toolbar {
+    padding: 0 8px;
+    gap: 7px;
+  }
+  .tools {
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool,
+  .brush {
+    transition: none;
+  }
+}
+</style>

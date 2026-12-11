@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/@skathi-native/runtime/sk.config.schema.json",
+  "name": "KariDraw",
+  "productName": "KariDraw",
+  "version": "0.1.0",
+  "platforms": [
+    "windows"
+  ],
+  "publishDevtools": true,
+  "window": {
+    "title": "KariDraw",
+    "backdrop": "none",
+    "width": 1280,
+    "height": 820,
+    "minWidth": 480,
+    "minHeight": 420,
+    "titleBarStyle": "hidden",
+    "titleBarHeight": 40
+  },
+  "windows": {
+    "exeName": "KariDraw",
+    "icon": "icon.png"
+  }
+}

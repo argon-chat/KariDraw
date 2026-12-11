@@ -1,0 +1,176 @@
+import { ref } from "vue";
+import { union, type Bounds, type Point } from "../geometry";
+import { meshOf } from "../meshes";
+import type { Layer } from "../model";
+import type { View } from "../renderer";
+import type { GetRenderer } from "./types";
+
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 16;
+
+export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => readonly Layer[]) {
+  const zoom = ref(1);
+  const angle = ref(0);
+  let view: View = { zoom: 1, angle: 0, x: 0, y: 0 };
+  let size = { w: 0, h: 0 };
+  const viewListeners = new Set<() => void>();
+
+  function toDoc(x: number, y: number): Point {
+    const c = Math.cos(view.angle);
+    const s = Math.sin(view.angle);
+    const dx = x - view.x;
+    const dy = y - view.y;
+    return { x: (c * dx + s * dy) / view.zoom, y: (c * dy - s * dx) / view.zoom };
+  }
+
+  function toScreen(x: number, y: number): Point {
+    const c = Math.cos(view.angle) * view.zoom;
+    const s = Math.sin(view.angle) * view.zoom;
+    return { x: c * x - s * y + view.x, y: s * x + c * y + view.y };
+  }
+
+  /** The view that shows document point `doc` at screen point `at`. */
+  function placed(doc: Point, at: Point, z: number, a: number): View {
+    const c = Math.cos(a) * z;
+    const s = Math.sin(a) * z;
+    return { zoom: z, angle: a, x: at.x - (c * doc.x - s * doc.y), y: at.y - (s * doc.x + c * doc.y) };
+  }
+
+  function setView(next: View) {
+    if (view.x === next.x && view.y === next.y && view.zoom === next.zoom && view.angle === next.angle) return;
+    view = next;
+    getRenderer()?.setView(view);
+    if (next.zoom !== zoom.value) zoom.value = next.zoom;
+    const deg = Math.round(((((next.angle * 180) / Math.PI + 180) % 360) + 360) % 360) - 180;
+    if (deg !== angle.value) angle.value = deg;
+    for (const fn of viewListeners) fn();
+  }
+
+  function zoomAt(x: number, y: number, factor: number) {
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom * factor));
+    setView(placed(toDoc(x, y), { x, y }, z, view.angle));
+  }
+
+  function rotateAt(x: number, y: number, a: number) {
+    setView(placed(toDoc(x, y), { x, y }, view.zoom, a));
+  }
+
+  const centre = () => ({ x: size.w / 2, y: size.h / 2 });
+  const zoomBy = (factor: number) => zoomAt(size.w / 2, size.h / 2, factor);
+  const zoomTo = (z: number) => zoomAt(size.w / 2, size.h / 2, z / view.zoom);
+  const rotateBy = (deg: number) => rotateAt(size.w / 2, size.h / 2, view.angle + (deg * Math.PI) / 180);
+  const resetRotation = () => rotateAt(size.w / 2, size.h / 2, 0);
+  const home = () => setView({ zoom: 1, angle: 0, x: size.w / 2, y: size.h / 2 });
+
+  /** Fits the drawing between the title strip and the toolbar, at 100% at most, keeping the rotation. */
+  function fitContent(layers: readonly Layer[] = layersOfBook(), rotation = view.angle) {
+    const b = contentBounds(layers);
+    if (!b) return home();
+    const top = 56;
+    const bottom = 112;
+    const c = Math.cos(rotation);
+    const s = Math.sin(rotation);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [x, y] of [
+      [b.minX, b.minY],
+      [b.maxX, b.minY],
+      [b.minX, b.maxY],
+      [b.maxX, b.maxY],
+    ] as const) {
+      xs.push(c * x - s * y);
+      ys.push(s * x + c * y);
+    }
+    const w = Math.max(...xs) - Math.min(...xs);
+    const h = Math.max(...ys) - Math.min(...ys);
+    const z = Math.max(MIN_ZOOM, Math.min(1, (size.w - 96) / w, (size.h - top - bottom) / h));
+    const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+    setView(placed(mid, { x: size.w / 2, y: top + (size.h - top - bottom) / 2 }, z, rotation));
+  }
+
+  function centreOn(x: number, y: number) {
+    setView(placed({ x, y }, centre(), view.zoom, view.angle));
+  }
+
+  function fit() {
+    const w = innerWidth;
+    const h = innerHeight;
+    if (size.w) setView({ ...view, x: view.x + (w - size.w) / 2, y: view.y + (h - size.h) / 2 });
+    else setView({ zoom: 1, angle: 0, x: w / 2, y: h / 2 });
+    size = { w, h };
+    getRenderer()?.resize(w, h, devicePixelRatio || 1);
+  }
+
+  /** The drawn area of the visible layers, in document units. */
+  function contentBounds(layers: readonly Layer[] = layersOfBook()): Bounds | null {
+    let b: Bounds | null = null;
+    for (const layer of layers) {
+      if (!layer.visible) continue;
+      for (const stroke of layer.strokes) if (stroke.tool !== "eraser") b = union(b, meshOf(stroke).bounds);
+    }
+    return b;
+  }
+
+  async function exportPng(scaleBy: number, background: boolean, pattern: boolean): Promise<Blob | null> {
+    const b = contentBounds();
+    const renderer = getRenderer();
+    if (!b || !renderer) return null;
+    const pad = 32;
+    const bounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+    return renderer.exportPng(bounds, scaleBy, { background, pattern });
+  }
+
+  /** The document corners of the window, clockwise from the top left. */
+  const viewport = () => [toDoc(0, 0), toDoc(size.w, 0), toDoc(size.w, size.h), toDoc(0, size.h)];
+
+  /** A small picture of the drawing for the navigator, with the document area it covers. */
+  async function thumbnail(maxW: number, maxH: number) {
+    const renderer = getRenderer();
+    if (!renderer) return null;
+    let b = contentBounds();
+    if (!b) for (const p of viewport()) b = union(b, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
+    if (!b) return null;
+    const pad = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.08 + 16;
+    let bounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+    const s = Math.min(maxW / (bounds.maxX - bounds.minX), maxH / (bounds.maxY - bounds.minY));
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    bounds = { minX: cx - maxW / s / 2, maxX: cx + maxW / s / 2, minY: cy - maxH / s / 2, maxY: cy + maxH / s / 2 };
+    const image = await renderer.render(bounds, s, { background: true, pattern: false });
+    return { ...image, bounds, scale: s };
+  }
+
+  return {
+    zoom,
+    angle,
+    toDoc,
+    toScreen,
+    placed,
+    setView,
+    zoomAt,
+    zoomBy,
+    zoomTo,
+    rotateBy,
+    resetRotation,
+    home,
+    fitContent,
+    centreOn,
+    fit,
+    exportPng,
+    thumbnail,
+    viewport,
+    contentBounds,
+    get view() {
+      return view;
+    },
+    get size() {
+      return size;
+    },
+    onView(fn: () => void) {
+      viewListeners.add(fn);
+      return () => viewListeners.delete(fn);
+    },
+  };
+}
+
+export type SurfaceView = ReturnType<typeof createSurfaceView>;

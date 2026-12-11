@@ -90,6 +90,8 @@ typings/
 # Nuxt.js build / generate output
 .nuxt
 dist
+.sk-test/
+.sk-test-artifacts/
 
 # Gatsby files
 .cache/
