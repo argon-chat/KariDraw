@@ -4,13 +4,14 @@ import type { Affine, Bounds } from "./geometry";
 import type { LiveSource } from "./ink";
 import { BLEND_MODES, INK, PAPER, rgb, type Layer, type Paper, type Stroke } from "./model";
 import { encodePng } from "./platform/rasterImages";
-import compositeSet from "./shaders/composite.slang";
+import { sameCanvasSize, type CanvasSize } from "./document/canvas";
 import overlaySet from "./shaders/overlay.slang";
 import { DrawingPipelines, modelData, type ViewWriter } from "./render/pipelines";
 import { LayerGeometry } from "./render/layerGeometry";
 import { LayerGpu, type Target } from "./render/layerState";
 import { RasterStore } from "./render/rasterStore";
-import { PixelReadback } from "./render/pixelReadback";
+import { OffscreenPass, type OffscreenScene } from "./render/offscreen";
+import { renderTiles } from "./render/tiles";
 import { LiveLayer } from "./render/liveLayer";
 import { CanvasSampling } from "./render/sampling";
 import { LayerPass } from "./render/layerPass";
@@ -19,7 +20,6 @@ import {
   GPU_CACHE_BYTES,
   LAYER_CACHE_BYTES,
   LAYER_FORMAT,
-  MAX_EXPORT,
   type CanvasFormat,
   type Render,
   type View,
@@ -69,7 +69,9 @@ export class Renderer {
   private readonly pass: LayerPass;
   private readonly live: LiveLayer;
   private liveBase: { gpu: LayerGpu; version: number; target: Target } | null = null;
-  private pixels: PixelReadback | null = null;
+  private offscreen: OffscreenPass | null = null;
+  private canvasSize: CanvasSize | null = null;
+  private sceneVersion = 0;
 
   static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
     const gpu = (navigator as { gpu?: GPU }).gpu;
@@ -108,7 +110,15 @@ export class Renderer {
     });
   }
 
+  setCanvasSize(size: CanvasSize | null) {
+    if (sameCanvasSize(size, this.canvasSize)) return;
+    this.canvasSize = size;
+    this.sceneVersion++;
+    this.request();
+  }
+
   setLayers(layers: readonly Layer[]) {
+    this.sceneVersion++;
     this.order = layers;
     const ids = new Set(layers.map((l) => l.id));
     for (const [id, gpu] of this.layers) {
@@ -157,6 +167,7 @@ export class Renderer {
       this.paper.every((v, i) => v === paper[i])
     )
       return;
+    this.sceneVersion++;
     this.paper = paper;
     this.ink = ink;
     this.grid = { opacity: pattern === "plain" ? 0 : opacity, ...PATTERN[pattern] };
@@ -233,6 +244,7 @@ export class Renderer {
       this.geometry.sync(gpu, strokes);
       this.setLayers(this.order);
     }
+    this.sceneVersion++;
     modelData(m, this.shaders.floatModel).upload(this.device);
     const gpu = this.layers.get(layer);
     if (gpu) gpu.dirty = true;
@@ -242,6 +254,7 @@ export class Renderer {
   /** Puts floated strokes back; the caller passes the layers they belong in to `setLayers()`. */
   dropFloat() {
     if (!this.float) return;
+    this.sceneVersion++;
     const { layer, gpu } = this.float;
     gpu.destroy(this.device);
     this.float = null;
@@ -262,126 +275,38 @@ export class Renderer {
     options: Render,
   ): Promise<{ pixels: Uint8ClampedArray; w: number; h: number }> {
     if (this.rasters.pending) await this.rastersReady();
-    const fit = Math.min(scale, MAX_EXPORT / (bounds.maxX - bounds.minX), MAX_EXPORT / (bounds.maxY - bounds.minY));
-    const w = Math.max(1, Math.ceil((bounds.maxX - bounds.minX) * fit));
-    const h = Math.max(1, Math.ceil((bounds.maxY - bounds.minY) * fit));
-    const device = this.device;
-    const viewData = overlaySet.structs.View.writer();
-    const view = { zoom: 1, angle: 0, x: -bounds.minX, y: -bounds.minY };
-    this.fillView(viewData, view, w, h, fit, false, options.pattern);
-    if (options.theme) {
-      viewData.setAll({
-        ink: [...rgb(INK[options.theme]).map((c) => c / 255), 1],
-        paper: [...rgb(PAPER[options.theme]).map((c) => c / 255), 1],
-      });
-    }
-    const ubo = viewData.gpuBuffer(device);
-    const group = this.shaders.overlayShader.bindGroup("view", { view: ubo });
-    const [msaa, depth] = this.shaders.attachments(w, h);
-    const layer = device.createTexture({
-      size: [w, h],
-      format: LAYER_FORMAT,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    const version = this.sceneVersion;
+    const pass = (this.offscreen ??= new OffscreenPass(this.device, this.shaders, this.pass));
+    const color = (value: string): Rgb => {
+      const [r, g, b] = rgb(value);
+      return [r / 255, g / 255, b / 255];
+    };
+    const scene: OffscreenScene = {
+      layers: this.order,
+      resources: this.layers,
+      floating: this.float,
+      paper: options.theme ? color(PAPER[options.theme]) : this.paper,
+      dark: options.theme ? options.theme === "dark" : this.dark,
+      blend: this.needsBlend,
+      pattern: this.grid.opacity > 0,
+      bounded: !!this.canvasSize,
+    };
+    return renderTiles(bounds, scale, (left, top, w, h) => {
+      if (version !== this.sceneVersion) throw new Error("The drawing changed while preparing the image. Try again.");
+      const view = { zoom: 1, angle: 0, x: -left, y: -top };
+      const data = this.fillView(
+        overlaySet.structs.View.writer(),
+        view,
+        w,
+        h,
+        scale,
+        false,
+        options.pattern,
+        options.pasteboardDpr,
+      );
+      if (options.theme) data.setAll({ ink: [...color(INK[options.theme]), 1], paper: [...scene.paper, 1] });
+      return pass.draw(scene, options, data, w, h);
     });
-    const layerView = layer.createView();
-    const out = device.createTexture({
-      size: [w, h],
-      format: LAYER_FORMAT,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    const composite = this.shaders.rgba;
-    const blend = options.pair || (!options.layer && this.needsBlend) ? new BlendPass(device, w, h) : null;
-    const lowerParams = options.pair
-      ? compositeSet.structs.Blending.writer().set("opacity", options.pair[0].opacity).gpuBuffer(device)
-      : null;
-    const commands = new DrawingCommands(device);
-    const transient: GPUTexture[] = [];
-    try {
-      const [r, g, b] = this.paper;
-      const clear = options.background ? { r, g, b, a: 1 } : { r: 0, g: 0, b: 0, a: 0 };
-      const base = commands.current.beginRenderPass({
-        colorAttachments: [
-          {
-            view: blend?.begin(commands.current) ?? out.createView(),
-            clearValue: clear,
-            loadOp: "clear",
-            storeOp: "store",
-          },
-        ],
-      });
-      if (options.pattern && this.grid.opacity > 0) {
-        base.setBindGroup(0, group);
-        base.setPipeline(composite.grid);
-        base.draw(3);
-      }
-      base.end();
-      const glow =
-        (options.background || !!options.pair || !!options.layer) &&
-        (options.theme ? options.theme === "dark" : this.dark);
-      for (const l of options.pair ?? this.order) {
-        const gpu = this.layers.get(l.id);
-        if (!gpu) continue;
-        if ((!l.visible && !options.pair) || !gpu.vertices) {
-          blend?.layer(commands.current, null, gpu.blending.gpuBuffer(this.device));
-          continue;
-        }
-        if (options.layer && l.id !== options.layer) continue;
-        this.pass.draw(
-          commands,
-          gpu,
-          this.float?.layer === l.id ? this.float.gpu : null,
-          layerView,
-          msaa.view,
-          depth.view,
-          group,
-          null,
-          glow,
-          w,
-          h,
-          transient,
-        );
-        if (blend) {
-          blend.layer(
-            commands.current,
-            layerView,
-            (l === options.pair?.[0] ? lowerParams : null) ?? gpu.blending.gpuBuffer(this.device),
-          );
-          continue;
-        }
-        const pass = commands.current.beginRenderPass({
-          colorAttachments: [{ view: out.createView(), loadOp: "load", storeOp: "store" }],
-        });
-        pass.setPipeline(composite.layer);
-        pass.setBindGroup(
-          0,
-          this.shaders.layerGroup(
-            layerView,
-            options.rawLayer ? this.shaders.fullOpacity : gpu.blending.gpuBuffer(this.device),
-          ),
-        );
-        pass.draw(3);
-        pass.end();
-      }
-      if (blend) {
-        const pass = commands.current.beginRenderPass({
-          colorAttachments: [
-            { view: out.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" },
-          ],
-        });
-        pass.setPipeline(composite.layer);
-        pass.setBindGroup(0, this.shaders.layerGroup(blend.view, this.shaders.fullOpacity));
-        pass.draw(3);
-        pass.end();
-      }
-      const pixels = await (this.pixels ??= new PixelReadback(device)).read(commands, out, w, h, !options.background);
-      return { pixels, w, h };
-    } finally {
-      lowerParams?.destroy();
-      blend?.destroy();
-      for (const t of [msaa.texture, depth.texture, layer, out]) t.destroy();
-      for (const texture of transient) texture?.destroy();
-      ubo.destroy();
-    }
   }
 
   async exportPng(bounds: Bounds, scale: number, options: Render): Promise<Blob> {
@@ -390,7 +315,7 @@ export class Renderer {
   }
 
   bucket(x: number, y: number, options: BucketOptions) {
-    return this.sampling.bucket(x, y, options);
+    return this.sampling.bucket(x, y, options, this.canvasSize);
   }
 
   mergeLayers(lower: Layer, upper: Layer, seq: number) {
@@ -409,7 +334,11 @@ export class Renderer {
   async pick(x: number, y: number): Promise<[number, number, number]> {
     const half = 0.5 / (this.view.zoom * this.dpr);
     const bounds = { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half };
-    const { pixels } = await this.render(bounds, this.view.zoom * this.dpr, { background: true, pattern: false });
+    const { pixels } = await this.render(bounds, this.view.zoom * this.dpr, {
+      background: true,
+      pattern: false,
+      pasteboardDpr: this.dpr,
+    });
     return [pixels[0]!, pixels[1]!, pixels[2]!];
   }
 
@@ -573,6 +502,10 @@ export class Renderer {
       }
     }
     pass.setBindGroup(0, this.shaders.viewGroup);
+    if (this.canvasSize) {
+      pass.setPipeline(this.shaders.screen.pasteboard);
+      pass.draw(3);
+    }
     if (this.overlayCount && this.overlayBuffer) {
       pass.setPipeline(this.shaders.screen.mark);
       pass.setVertexBuffer(0, this.overlayBuffer);
@@ -610,6 +543,7 @@ export class Renderer {
     dpr: number,
     screen: boolean,
     pattern: boolean,
+    pasteboardDpr = dpr,
   ): ViewWriter {
     const s = view.zoom * dpr;
     const c = this.cursor;
@@ -621,6 +555,7 @@ export class Renderer {
       paper: [...this.paper, 1],
       cursor: screen && c.on ? [c.x * dpr, c.y * dpr, c.r * dpr, 1] : [0, 0, 0, 0],
       grid: [pattern ? g.opacity : 0, g.spacing, g.mode, 0],
+      sheet: this.canvasSize ? [this.canvasSize.width / 2, this.canvasSize.height / 2, pasteboardDpr, 0] : [0, 0, 0, 0],
     });
   }
 }

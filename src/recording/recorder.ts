@@ -43,6 +43,26 @@ interface Prepared {
   chunks: Bytes[];
   draft: { bytes: Bytes; revision: number } | null | undefined;
 }
+function importsImage(action: DrawAction) {
+  return action.kind === "add-layer" && action.layer.strokes.some((stroke) => stroke.patch);
+}
+
+/** Match the live writer: a placed image gets its own chunk, including edits made while paused. */
+function* pausedBatches(edits: readonly JournalEdit[], at: number) {
+  let batch: DrawEvent[] = [];
+  let revision = 0;
+  for (const edit of edits) {
+    const event = { ...edit.action, at };
+    if (importsImage(event)) {
+      if (batch.length) yield { events: batch, revision };
+      yield { events: [event], revision: edit.revision };
+      batch = [];
+    } else batch.push(event);
+    revision = edit.revision;
+  }
+  if (batch.length) yield { events: batch, revision };
+}
+
 declare const requestIdleCallback: ((fn: () => void) => number) | undefined;
 declare const cancelIdleCallback: (id: number) => void;
 
@@ -285,11 +305,13 @@ export class EventRecorder {
 
   record(action: DrawAction, revision?: number, time = this.elapsed): void {
     if (this.state !== "recording") return;
+    const image = importsImage(action);
+    if (image) this.seal();
     const at = Math.max(time, this.batch.at(-1)?.at ?? this.head?.last ?? 0);
     if (at > this.elapsed) this.base = performance.now() - at;
     if (revision !== undefined) this.documentRevision = revision;
     this.batch.push({ ...action, at });
-    if (action.kind === "stroke") {
+    if (action.kind === "stroke" || image) {
       this.seal(undefined, this.hasDraft ? null : undefined);
     } else if (this.timer === undefined) {
       this.timer = setTimeout(() => this.seal(), 1750);
@@ -464,9 +486,10 @@ export class EventRecorder {
   async resume(edits: readonly JournalEdit[] = []): Promise<void> {
     if (this.state === "paused") {
       const at = this.elapsed;
-      for (const edit of edits) {
-        this.batch.push({ ...edit.action, at });
-        this.documentRevision = edit.revision;
+      for (const batch of pausedBatches(edits, at)) {
+        this.batch = batch.events;
+        this.documentRevision = batch.revision;
+        this.seal();
       }
       this.base = performance.now() - this.elapsed;
       this.seal("recording");
@@ -477,7 +500,7 @@ export class EventRecorder {
     if (this.state === "recording" || this.state === "paused") this.seal("stopped");
     await this.drain();
   }
-  async bytes(protectedOverride?: boolean): Promise<Bytes> {
+  async bytes(protectedOverride?: boolean, pausedEdits: readonly JournalEdit[] = []): Promise<Bytes> {
     if (!this.db || !this.head) throw new Error("Start a recording before saving.");
     this.seal();
     await this.drain();
@@ -500,7 +523,21 @@ export class EventRecorder {
     ) {
       throw new Error("Draw could not read all saved recording chunks.");
     }
-    if (stored.state !== "stopped") parts.push(endChunk(Math.max(stored.elapsed, this.elapsed), stored.count));
+    if (stored.state !== "stopped") {
+      const duration = Math.max(stored.elapsed, this.elapsed);
+      let count = stored.count;
+      if (stored.state === "paused" && pausedEdits.length) {
+        // Project the waiting outbox into these bytes without resuming or advancing the saved journal.
+        const table = this.table.clone();
+        let last = stored.last;
+        for (const batch of pausedBatches(pausedEdits, duration)) {
+          parts.push(await eventsChunk(batch.events, last, table));
+          count += batch.events.length;
+          last = duration;
+        }
+      }
+      parts.push(endChunk(duration, count));
+    }
     const out = joinBytes(parts);
     setProtection(out, protectedOverride ?? stored.protected);
     return out;

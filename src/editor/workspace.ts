@@ -1,5 +1,6 @@
-import { computed, inject, onBeforeUnmount, provide, shallowRef, type InjectionKey } from "vue";
+import { computed, inject, onBeforeUnmount, provide, ref, shallowRef, type InjectionKey } from "vue";
 import { appWindow } from "skathi:app";
+import type { CanvasSize } from "../document/canvas";
 import {
   defaultSettings,
   isColor,
@@ -18,6 +19,7 @@ import { useSurface } from "../surface";
 import { useEditorChrome } from "./chrome";
 import { createExtensionRegistry, type BrushPreset } from "./extensions";
 import { useImageExport } from "./imageExport";
+import { useImageImport } from "./imageImport";
 import { canonicalColor } from "./palette";
 import { applyToolSettings, usePreferences } from "./preferences";
 import { useShortcuts } from "./shortcuts";
@@ -96,6 +98,42 @@ function createEditor() {
   });
   const images = useImageExport(book, surface, prefs, chrome);
   const projects = useProjectFiles(book, surface, paper, session, chrome);
+  const sizingCanvas = ref(false);
+  const canEditCanvas = () => projects.available.value && !sizingCanvas.value && !chrome.sheet.value;
+  const imageImport = useImageImport(book, surface, chrome, canEditCanvas, session.checkImageCapacity);
+
+  function openCanvasSize() {
+    if (!canEditCanvas()) return;
+    chrome.dismiss();
+    sizingCanvas.value = true;
+  }
+  function applyCanvasSize(size: CanvasSize | null) {
+    if (sizingCanvas.value && book.setCanvasSize(size)) surface.fitContent();
+    sizingCanvas.value = false;
+  }
+  function dragOverFiles(event: DragEvent) {
+    const data = event.dataTransfer;
+    if (
+      !data?.types.includes("Files") ||
+      projects.dialog.value ||
+      book.documentBusy.value ||
+      sizingCanvas.value ||
+      chrome.sheet.value
+    )
+      return;
+    event.preventDefault();
+    data.dropEffect = "copy";
+  }
+  function dropFile(event: DragEvent) {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (!files.length || projects.dialog.value || book.documentBusy.value || sizingCanvas.value || chrome.sheet.value)
+      return;
+    event.preventDefault();
+    if (files.some((file) => file.name.toLowerCase().endsWith(".skev"))) {
+      if (files.length === 1) session.drop(event);
+      else notify("Open recordings one at a time, separately from images.");
+    } else if (canEditCanvas()) void imageImport.drop(files);
+  }
 
   function setMode(next: Mode) {
     if (next === "shape" && mode.value === "shape") {
@@ -152,6 +190,20 @@ function createEditor() {
         run: projects.open,
       },
       {
+        id: "import-image",
+        title: "Import image…",
+        shortcut: mod + "Shift+I",
+        enabled: canEditCanvas,
+        run: imageImport.choose,
+      },
+      {
+        id: "canvas-size",
+        title: "Canvas size…",
+        shortcut: mod + "Alt+C",
+        enabled: canEditCanvas,
+        run: openCanvasSize,
+      },
+      {
         id: "save-project",
         title: "Save",
         shortcut: mod + "S",
@@ -181,6 +233,12 @@ function createEditor() {
     showcase,
     controls,
     images,
+    imageImport,
+    sizingCanvas,
+    openCanvasSize,
+    applyCanvasSize,
+    dragOverFiles,
+    dropFile,
     projects,
     brushTool,
     setMode,

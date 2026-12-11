@@ -1,5 +1,6 @@
 import sk.gpu;
 import sk.gpu.fullscreen;
+import sk.sdf;
 import viewport;
 
 ParameterBlock<View> view;
@@ -60,6 +61,27 @@ float4 fsGrid(float4 pos : SV_Position) : SV_Target
     }
     a *= smoothstep(5.0 * px, 14.0 * px, spacing) * view.grid.x;
     return float4(view.ink.rgb * a, a);
+}
+
+// Cover the finished composition outside the sheet. Layer pixels and edit handles keep their full extent.
+[SkShader("fragment")]
+float4 fsPasteboard(float4 pos : SV_Position) : SV_Target
+{
+    float scale = length(view.xform.xy);
+    float2 halfExtent = view.sheet.xy * scale;
+    float d = Sdf.box(view.toDoc(pos.xy) * scale, halfExtent);
+    float outside = 1.0 - Sdf.coverage(d);
+    if (outside <= 0.0) discard;
+
+    float px = view.sheet.z;
+    float2 shadowAt = pos.xy - float2(0.0, 3.0 * px);
+    float shadow = Sdf.feather(Sdf.box(view.toDoc(shadowAt) * scale, halfExtent), 14.0 * px);
+    bool dark = view.darkPaper();
+    float3 board = dark ? float3(0.195, 0.196, 0.208) : float3(0.845, 0.837, 0.813);
+    board *= 1.0 - shadow * (dark ? 0.48 : 0.19);
+    float rim = Sdf.coverage(d - 0.8 * px);
+    board = lerp(board, dark ? float3(0.38, 0.38, 0.40) : float3(0.49, 0.48, 0.45), rim * 0.65);
+    return float4(board * outside, outside);
 }
 
 [SkShader("vertex")]

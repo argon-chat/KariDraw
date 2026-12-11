@@ -1,29 +1,39 @@
-# Skathi в KariDraw
+# Skathi in KariDraw
 
-Наблюдения проверены на Windows с CLI, runtime и тестовым хостом Skathi 0.12.0. Здесь фиксируем и ограничения инструментов, и особенности API, которые повлияли на поведение редактора.
+These observations were verified on Windows with the Skathi 0.12.0 CLI, runtime and native test host.
 
-## Ввод пера и потеря захвата
+## Pen input and capture loss
 
-Skathi объединяет несколько измерений пера в один `pointermove`. У каждого измерения из `getCoalescedEvents()` есть собственные координаты, нажим и время. В быстрых поворотах особенно заметны пропуски при использовании только конечной точки пакета. KariDraw использует измерения для кисти, лассо-заливки и обведения выделения. [Ввод пера](https://skathi.land/guides/pen-input/)
+One `pointermove` can contain several hardware samples. Each entry in `getCoalescedEvents()` carries coordinates, pressure and time. Using only the last entry cuts corners on fast strokes. KariDraw consumes the entire batch for brushes, lasso fills and selection outlines. [Pen input](https://skathi.land/guides/pen-input/)
 
-При смене источника ввода Windows может освободить захват. В установленном runtime обработчик DnD также восстанавливается после пропущенного отпускания пера, отправляя `pointercancel` по координатам последующего наведения. Обработчик отмены, который добавляет эти координаты как конец линии, может провести линию через холст. В KariDraw `pointercancel` и `lostpointercapture` завершают рисование по последнему подтверждённому измерению. Для переноса выделения или слоя они снимают предварительный просмотр. Это покрыто тестами обрыва захвата и следующего штриха.
+Windows can release pointer capture when the input source changes. The runtime can also recover from a missed pen release by sending `pointercancel` at a later hover position. Appending that position to a stroke draws a line across the canvas. KariDraw finishes a stroke at its last confirmed sample on `pointercancel` or `lostpointercapture`. It discards selection and layer-move previews on cancellation. Tests cover capture loss and the next stroke.
 
-## Выбор цвета
+## Confirming a colour
 
-Нативный `input[type=color]` отправляет `input` при изменениях в открытом окне и `change` при подтверждении. Если добавлять каждый `input` в Recent, промежуточные оттенки вытесняют выбранные художником цвета. В историю попадает подтверждённый цвет. [Нативные элементы форм](https://skathi.land/elements/form-controls/)
+The native colour picker sends `input` for intermediate values and `change` for the confirmed colour. Adding every intermediate value displaces the artist's previous colours. KariDraw updates recent colours on confirmation. [Form controls](https://skathi.land/elements/form-controls/)
 
-## Нативный тест на двух дисках
+## Native test entry points
 
-Ошибку в `@skathi-native/test` можно воспроизвести, если положить тестовую точку входа в `%TEMP%` на диске C и импортировать TypeScript абсолютным путём к проекту на Z. Сборщик 0.12.0 пытается переименовать файл в имя вида `modules/Z:__KariDraw__src__renderer.js`. Windows возвращает `EINVAL` из-за двоеточия внутри имени. Тестовые точки входа KariDraw лежат в проекте и используют относительные импорты. Временный профиль данных может находиться на другом диске.
+Place a test entry point in `%TEMP%` on drive C and import a TypeScript file from the project on drive Z using its absolute path. The 0.12.0 test builder tries to create a file such as `modules/Z:__KariDraw__src__renderer.js`. Windows returns `EINVAL` for the colon inside the name. Keep test entry points in the project and use relative imports. The isolated data profile can still live on a different drive.
 
-## Проверка закрытия окна
+When an individual native test entry sits directly inside `.sk-test`, the 0.12.0 test builder can scan previous builds in `.sk-test/dists` as source. Running `launch({ app: ".sk-test/probe.ts" })` after building the editor produced a `createStaticVNode` error referring to a generated `vendor.js`. An isolated entry such as `.sk-test/probe/src/main.ts` built successfully with the same code.
 
-В тестовом хосте на Windows вызов `locator("#window-close").click({ real: true })` не закрыл окно с `--window-control: close`. Тот же процесс получил штатное событие `close-requested` от `Process.CloseMainWindow()`. Нативный тест посылает это сообщение только собственному процессу и проверяет восстановление при новом запуске. Программный `window.close()` пропускает отменяемое событие, необходимое для ожидания записи в IndexedDB. [Закрытие приложения](https://skathi.land/guides/closing-and-background/)
+A nested fixture importing `src/document/drawing` outside its source tree failed to start with `module not found` on the same drive. Pre-bundling the fixture with Bun while keeping Vue and Skathi as runtime imports let the native recovery test start and run across restarts.
 
-## Перезапись файла документа
+## Testing window close
 
-В Windows-хосте 0.12.0 подтверждение существующего файла в `showSaveFilePicker()` обнуляет его сразу. В отдельном профиле `@skathi-native/test` выбор файла с 19 байтами оставил на диске 0 байт ещё до вызова `createWritable()`. После `write()` и `abort()` файл остался пустым. Описанная в документации замена файла при `close()` относится к работе самого потока. [File System Access](https://skathi.land/web-platform/file-system-access/)
+In the Windows test host, `locator("#window-close").click({ real: true })` left the window open despite `--window-control: close`. Sending `Process.CloseMainWindow()` to the test process delivered the expected `close-requested` event. The native test sends this message to its own window, then relaunches the app to verify recovery. A direct `window.close()` bypasses the cancellable event used to flush IndexedDB. [Application close](https://skathi.land/guides/closing-and-background/)
 
-Для сохранения под новым именем проверена связка из имени файла и системного выбора папки через `showDirectoryPicker({ mode: "readwrite" })`. Вызов `directory.getFileHandle(name, { create: true })` создаёт отсутствующий файл и сохраняет содержимое существующего. Для существующего файла исходные 19 байт оставались на диске после `createWritable()`, `write()` и `abort()`. Повторная запись с `close()` заменила их четырьмя новыми байтами. Тот же результат получен для файла, открытого через `showOpenFilePicker()`. `appFiles.getPathForFile(directory)` вернул абсолютный путь к выбранной папке. Модуль `skathi:fs` проверяет свои права отдельно. В этой папке `fs.write` с `{ atomic: true }` для существующего файла и с `{ atomic: true, exclusive: true }` для нового вернул `EFORBIDDEN`.
+## Multi-picture JPEG import
 
-После перезапуска с тем же профилем IndexedDB вернул сохранённый `FileSystemFileHandle`. До первого действия пользователя разрешения чтения и записи имели статус `prompt`, вызов `getFile()` вернул `NotAllowedError`, а `requestPermission()` — `SecurityError`. Из обработчика нажатия кнопки `requestPermission({ mode: "readwrite" })` вернул `granted`, после чего тот же дескриптор снова позволил читать и сохранять файл. [Восстановление дескриптора из IndexedDB](https://skathi.land/web-platform/file-system-access/)
+Open a two-picture MPO as `image/jpeg` and await `decoder.tracks.ready`. On Windows 0.12.0 the track reported `animated: false` and `frameCount: 1` for a file whose MPF index and Pillow reader both identified two pictures. KariDraw checks the JPEG APP2 marker for an MPF index before importing. The same native track API reported both frames in two-frame APNG, WebP and GIF files and correctly returned one frame for a single-frame APNG. [ImageDecoder](https://skathi.land/std/image-decoder/)
+
+## Replacing a project file
+
+Selecting an existing 19-byte file in `showSaveFilePicker()` on Windows 0.12.0 immediately reduced its size to zero, before `createWritable()` ran. A subsequent `write()` followed by `abort()` left it empty. The atomic replacement described in the documentation applies to the writable stream. [File System Access](https://skathi.land/web-platform/file-system-access/)
+
+KariDraw collects the new name and uses `showDirectoryPicker({ mode: "readwrite" })`. Calling `directory.getFileHandle(name, { create: true })` preserves an existing file. The original bytes remained intact after selection, after writing to the stream, and after `abort()`. Only a successful `close()` published the new bytes. The same sequence worked on a handle returned by `showOpenFilePicker()`.
+
+`appFiles.getPathForFile(directory)` returned the selected directory's absolute path. The separate `skathi:fs` permission check still returned `EFORBIDDEN` for both an atomic overwrite and an atomic exclusive create within that directory.
+
+After restart, IndexedDB restored the `FileSystemFileHandle`. Before user interaction, read and write permissions were `prompt`, `getFile()` returned `NotAllowedError`, and `requestPermission()` returned `SecurityError`. From a user click handler, `requestPermission({ mode: "readwrite" })` returned `granted` and the restored handle could read and save the file. [Restoring a file handle](https://skathi.land/web-platform/file-system-access/)

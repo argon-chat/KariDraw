@@ -2,6 +2,7 @@ import type { DrawAction, DrawAtomic, DrawMutation, DrawUi } from "../events";
 import type { Layer, Symmetry } from "../../model";
 import { Reader, Writer, bad, LIMITS } from "./binary";
 import { WIRE } from "./ids";
+import { readCanvasSize, writeCanvasSize } from "./canvas";
 import {
   chargeCopy,
   enumerate,
@@ -203,6 +204,12 @@ function readGroup(r: Reader, ctx: Context): Action<"group"> {
 }
 // Each record has a u8 ID and a byte length. Top-level payloads start with dt. Absent trailing extensions use the defaults below.
 export const EVENT_SCHEMA = {
+  "canvas-size": codec(
+    "canvas-size",
+    "width:varuint (0=unbounded), height:varuint if width>0",
+    (w, e) => writeCanvasSize(w, e.size),
+    (r) => ({ kind: "canvas-size", size: readCanvasSize(r) }),
+  ),
   stroke: codec(
     "stroke",
     "layer:symbol, count:varuint; each stroke is length-prefixed: seq:varuint, tool:u8, color:tag/RGB, width:f64, opacity:u16=1, spray(density:u16=.55,scatter:u16=.5) or airbrush(hardness:u16=.25,density:u16=.55), seed:u32=seq, flags:u8(shape,alphaLock,contours,patch,scope), points:columns, contours:xyColumns[]?, patch:(x:i16grid,y:i16grid,w:varuint,h:varuint,flags:u8,light:PNG,dark:PNG?,coverage:PNG?,transform:f64[6]?)?, scope:seq[]?",

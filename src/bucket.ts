@@ -1,3 +1,5 @@
+import type { Bounds } from "./geometry";
+
 export interface BucketOptions {
   layer?: string;
   tolerance: number;
@@ -121,6 +123,7 @@ export function floodContours(
   ox: number,
   oy: number,
   options: BucketOptions,
+  closedBounds?: Bounds,
 ): number[][] | null {
   const start = y * w + x;
   if (x < 0 || y < 0 || x >= w || y >= h) return null;
@@ -136,6 +139,12 @@ export function floodContours(
   const close = Math.ceil(Math.max(0, options.gap) / 2);
   const blocked = grow(wall, w, h, close);
   if (blocked[start]) return [];
+  const expansion = close + Math.round(Math.max(0, options.expand));
+  // Only actual sheet edges stop the flood. Reaching the margin of a partial sample requests a wider read.
+  const leftOpen = ox !== closedBounds?.minX,
+    rightOpen = ox + w !== closedBounds?.maxX;
+  const topOpen = oy !== closedBounds?.minY,
+    bottomOpen = oy + h !== closedBounds?.maxY;
   const fill = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   let read = 0,
@@ -151,11 +160,17 @@ export function floodContours(
   while (read < write) {
     const p = queue[read++]!;
     const col = p % w;
-    if (!col || col === w - 1 || p < w || p >= w * (h - 1)) return null;
-    push(p - 1);
-    push(p + 1);
-    push(p - w);
-    push(p + w);
+    if (
+      (leftOpen && col <= expansion) ||
+      (rightOpen && col >= w - 1 - expansion) ||
+      (topOpen && p < w * (expansion + 1)) ||
+      (bottomOpen && p >= w * (h - expansion - 1))
+    )
+      return null;
+    if (col > 0) push(p - 1);
+    if (col + 1 < w) push(p + 1);
+    if (p >= w) push(p - w);
+    if (p < w * (h - 1)) push(p + w);
   }
-  return rings(grow(fill, w, h, close + Math.round(Math.max(0, options.expand))), w, h, ox, oy);
+  return rings(grow(fill, w, h, expansion), w, h, ox, oy);
 }

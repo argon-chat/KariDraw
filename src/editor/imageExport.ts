@@ -14,12 +14,13 @@ export function useImageExport(
   chrome: ReturnType<typeof useEditorChrome>,
 ) {
   const { layers } = book;
-  const { paper, exportFormat, exportScale, exportPattern } = prefs;
+  const { paper, exportFormat, effectiveExportScale, exportPattern } = prefs;
   const { dark, notify, open } = chrome;
   const busy = ref(false);
   async function exportImage(action: "save" | "copy", format = exportFormat.value) {
     if (busy.value) return;
-    if (!surface.hasContent()) {
+    const bounds = surface.exportBounds();
+    if (!bounds) {
       notify("Nothing to export yet");
       return;
     }
@@ -31,19 +32,18 @@ export function useImageExport(
       const pattern = background && exportPattern.value && paper.value !== "plain";
       let blob: Blob | null;
       if (svg) {
-        const b = surface.bounds();
-        if (!b) return;
         const mode = dark.value ? "dark" : "light";
         const text = await toSvg(layers.value, {
-          bounds: { minX: b.minX - 32, minY: b.minY - 32, maxX: b.maxX + 32, maxY: b.maxY + 32 },
+          bounds,
           ink: INK[mode],
           paper: PAPER[mode],
           background,
           pattern: pattern ? paper.value : null,
           patternOpacity: dark.value ? 0.16 : 0.2,
+          clipToCanvas: !!book.canvasSize.value,
         });
         blob = new Blob([text], { type: "image/svg+xml" });
-      } else blob = await surface.exportPng(exportScale.value, background, pattern);
+      } else blob = await surface.exportPng(effectiveExportScale.value, background, pattern, bounds);
       if (!blob) return;
       if (action === "save") {
         const title = book.projectFile.value?.handle.name.replace(/\.kari$/i, "") || "Drawing";

@@ -23,6 +23,8 @@ body {
   --pill-fill: #1c1c1ef5;
   --pill-border: #ffffff14;
   --frame: #1c1c1e24;
+  --canvas-label-bg: #f5f3eef5;
+  --canvas-label-fg: #46433d;
 }
 #draw.dark {
   background: #1c1c1e;
@@ -31,6 +33,8 @@ body {
   --pill-fill: #2a2a2df5;
   --pill-border: #ffffff26;
   --frame: #ffffff2e;
+  --canvas-label-bg: #28282bf5;
+  --canvas-label-fg: #e5e3df;
 }
 
 button {
@@ -305,16 +309,24 @@ kbd.shortcut {
   opacity: 1;
 }
 
-.notice {
+.notice-area {
   position: absolute;
-  left: 50%;
+  left: 16px;
+  right: 16px;
   bottom: 106px;
-  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.notice {
   margin: 0;
   padding: 8px 14px;
   border-radius: 16px;
   font-size: 12px;
-  white-space: nowrap;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .tip {

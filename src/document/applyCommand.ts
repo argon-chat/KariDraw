@@ -37,6 +37,10 @@ export function applyCommand(
     persist();
     return { ...next, active };
   }
+  if (command.kind === "canvas-size") {
+    persist();
+    return { ...state, canvasSize: forward ? command.to : command.from };
+  }
 
   let { active } = state;
   const list = [...state.layers];
@@ -50,7 +54,7 @@ export function applyCommand(
       list[i] = { ...layer, strokes: editedStrokes(layer.strokes, removed, added) };
       for (const s of removed) persist({ kind: "delete", layer: layer.id, seq: s.seq });
       for (const stroke of added) persist({ kind: "put", layer: layer.id, stroke });
-      return { layers: list, active };
+      return { ...state, layers: list, active };
     }
     case "add-layer":
     case "delete-layer": {
@@ -93,9 +97,9 @@ export function applyCommand(
       persist({ kind: "wipe" });
       for (const layer of layers) for (const stroke of layer.strokes) persist({ kind: "put", layer: layer.id, stroke });
       if (!layers.some((l) => l.id === active)) active = layers.at(-1)?.id ?? "";
-      return { layers, active };
+      return { ...state, layers, active };
     }
   }
   persist();
-  return { layers: list, active };
+  return { ...state, layers: list, active };
 }

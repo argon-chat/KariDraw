@@ -16,10 +16,20 @@ export function useShortcuts(editor: Editor) {
     setSymmetry,
     images: { exportImage },
     projects,
+    imageImport,
+    sizingCanvas,
+    openCanvasSize,
   } = editor;
   const { loaded: inPlayer, hideUi: cleanPlayer } = player;
 
   function keydown(e: KeyboardEvent) {
+    if (sizingCanvas.value) {
+      if (e.key === "Escape") {
+        sizingCanvas.value = false;
+        e.preventDefault();
+      }
+      return;
+    }
     if (projects.dialog.value || projects.busy.value) {
       if (e.key === "Escape") {
         projects.cancel();
@@ -62,7 +72,10 @@ export function useShortcuts(editor: Editor) {
           else if (lower === "o") void projects.open();
           else projects.newDrawing();
         }
-      } else if (lower === "z" && e.shiftKey) book.redo();
+      } else if (lower === "i" && e.shiftKey) {
+        if (!e.repeat) void imageImport.choose();
+      } else if (lower === "c" && e.altKey) openCanvasSize();
+      else if (lower === "z" && e.shiftKey) book.redo();
       else if (lower === "z") book.undo();
       else if (lower === "y") book.redo();
       else if (lower === "0") surface.zoomTo(1);

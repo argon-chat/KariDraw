@@ -57,10 +57,10 @@ test("the published KARI v1 fixture opens as its independently specified drawing
 });
 
 test("KARI restores every tool, raster plane, stack setting and user layer ID across 61 layers", async () => {
-  const layers = Array.from({ length: 61 }, (_, i) => layer(i === 0 ? "__proto__" : "краска / " + i));
+  const layers = Array.from({ length: 61 }, (_, i) => layer(i === 0 ? "__proto__" : "paint / " + i));
   layers[3] = {
     ...layer("layer-64", fixtureStrokes),
-    name: "構造 / тушь",
+    name: "構造 / ink",
     opacity: 0.737,
     visible: false,
     alphaLocked: true,
@@ -127,8 +127,8 @@ test("empty new documents can be reopened and container signature, version, trun
   changed[0] = 83;
   await expect(decodeProject(changed)).rejects.toThrow("signature");
   changed.set(bytes);
-  changed[8] = 2;
-  await expect(decodeProject(changed)).rejects.toThrow("version 2");
+  changed[8] = 3;
+  await expect(decodeProject(changed)).rejects.toThrow("version 3");
   changed.set(bytes);
   changed[changed.length - 1] ^= 16;
   await expect(decodeProject(changed)).rejects.toThrow("checksum");
@@ -185,6 +185,22 @@ test("active layer, layer IDs and stroke IDs are checked on both save and open",
   await expect(decodeProject(await replaceBytes(ordered, integer(second), integer(first + 1)))).rejects.toThrow(
     "increase within a layer",
   );
+});
+
+test("KARI v2 stores bounded and unbounded canvases and validates dimensions independently of the payload checksum", async () => {
+  const project = drawing(line(3));
+  for (const canvasSize of [null, { width: 1, height: 8192 }, { width: 6123, height: 4567 }]) {
+    const bytes = await encodeProject({ ...project, canvasSize });
+    expect(new DataView(bytes.buffer).getUint16(8, true)).toBe(2);
+    expect(await decodeProject(bytes)).toEqual({ ...project, canvasSize });
+  }
+  const legacy = await decodeProject(readFileSync(new URL("./fixtures/drawing-v1.kari", import.meta.url)));
+  expect(legacy.canvasSize ?? null).toBeNull();
+  const fixed = await encodeProject({ ...project, canvasSize: { width: 6123, height: 4567 } });
+  await expect(decodeProject(await replaceBytes(fixed, integer(4567), integer(0)))).rejects.toThrow("canvas height");
+  await expect(decodeProject(await replaceBytes(fixed, integer(6123), integer(8193)))).rejects.toThrow("limit");
+  for (const height of [0, -1, 0.5, 8193, NaN, Infinity])
+    await expect(encodeProject({ ...project, canvasSize: { width: 200, height } })).rejects.toThrow("canvas size");
 });
 
 test("PNG data is verified independently of the project checksum, and expanded point counts are bounded", async () => {

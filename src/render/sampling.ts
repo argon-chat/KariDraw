@@ -1,10 +1,12 @@
-import { floodContours, type BucketOptions } from "../bucket";
+import type { BucketOptions } from "../bucket";
+import type { CanvasSize } from "../document/canvas";
+import { sampleBucket } from "./bucketSampling";
 import { union, type Bounds } from "../geometry";
 import { meshOf } from "../meshes";
 import { STRIDE, type Layer, type Stroke } from "../model";
 import { packRaster } from "../platform/rasterImages";
 import { SmudgeSession, drawingPixels, type RasterPlanes } from "../smudge";
-import { MAX_EXPORT, type Render } from "./types";
+import type { Render } from "./types";
 
 function needsDarkSample(layers: readonly Layer[]) {
   for (const layer of layers)
@@ -25,50 +27,14 @@ export class CanvasSampling {
     ) => Promise<{ pixels: Uint8ClampedArray; w: number; h: number }>,
   ) {}
 
-  async bucket(x: number, y: number, options: BucketOptions): Promise<number[][] | null> {
-    let content: Bounds | null = null;
-    for (const layer of this.layers()) {
-      if (!layer.visible || (options.layer && options.layer !== layer.id)) continue;
-      for (const stroke of layer.strokes) content = union(content, meshOf(stroke).bounds);
-    }
-    if (!content || x < content.minX - 2 || x > content.maxX + 2 || y < content.minY - 2 || y > content.maxY + 2)
-      return null;
-    const pad = Math.ceil(options.gap + options.expand) + 4;
-    for (let half = 128; ; half *= 2) {
-      const bounds = {
-        minX: Math.max(Math.floor(content.minX) - pad, Math.floor(x) - half),
-        minY: Math.max(Math.floor(content.minY) - pad, Math.floor(y) - half),
-        maxX: Math.min(Math.ceil(content.maxX) + pad, Math.ceil(x) + half),
-        maxY: Math.min(Math.ceil(content.maxY) + pad, Math.ceil(y) + half),
-      };
-      const width = bounds.maxX - bounds.minX,
-        height = bounds.maxY - bounds.minY;
-      if (width > MAX_EXPORT || height > MAX_EXPORT || width * height > 16_777_216)
-        throw new Error("This fill region is too large for a document-resolution sample.");
-      const { pixels, w, h } = await this.render(bounds, 1, {
+  bucket(x: number, y: number, options: BucketOptions, size: CanvasSize | null) {
+    return sampleBucket(this.layers(), size, x, y, options, (bounds) =>
+      this.render(bounds, 1, {
         background: !options.layer,
         pattern: false,
-        ...(options.layer ? { layer: options.layer } : {}),
-      });
-      const result = floodContours(
-        pixels,
-        w,
-        h,
-        Math.floor(x) - bounds.minX,
-        Math.floor(y) - bounds.minY,
-        bounds.minX,
-        bounds.minY,
-        options,
-      );
-      if (
-        result ||
-        (bounds.minX <= Math.floor(content.minX) - pad &&
-          bounds.maxX >= Math.ceil(content.maxX) + pad &&
-          bounds.minY <= Math.floor(content.minY) - pad &&
-          bounds.maxY >= Math.ceil(content.maxY) + pad)
-      )
-        return result;
-    }
+        ...(options.layer && { layer: options.layer }),
+      }),
+    );
   }
 
   async mergeLayers(lower: Layer, upper: Layer, seq: number): Promise<Layer> {

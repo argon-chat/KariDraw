@@ -45,6 +45,7 @@ const BLENDS = {
 interface Composites {
   layer: GPURenderPipeline;
   grid: GPURenderPipeline;
+  pasteboard: GPURenderPipeline;
   ring: GPURenderPipeline;
   mark: GPURenderPipeline;
 }
@@ -225,7 +226,7 @@ export class DrawingPipelines {
     const shader = this.overlayShader;
     const over = { srcFactor: "one", dstFactor: "one-minus-src-alpha" } as const;
     const target = { format, blend: { color: over, alpha: over } };
-    const make = (vertex: "cover" | "vsRing" | "vsMark", fragment: "fsGrid" | "fsRing" | "fsMark") =>
+    const make = (vertex: "cover" | "vsRing" | "vsMark", fragment: "fsGrid" | "fsPasteboard" | "fsRing" | "fsMark") =>
       this.device.createRenderPipeline({
         layout: shader.pipelineLayout,
         vertex: {
@@ -245,6 +246,7 @@ export class DrawingPipelines {
         primitive: { topology: "triangle-list" },
       }),
       grid: make("cover", "fsGrid"),
+      pasteboard: make("cover", "fsPasteboard"),
       ring: make("vsRing", "fsRing"),
       mark: make("vsMark", "fsMark"),
     };

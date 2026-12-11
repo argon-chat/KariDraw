@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { SkApp } from "@skathi-native/test";
 
-async function downloadDialog(editor: SkApp, format: "transparent" | "svg") {
+type Format = "png" | "transparent" | "svg";
+
+async function downloadDialog(editor: SkApp, format: Format) {
   await editor.locator("#export").click();
   await editor.locator("#format-" + format).click();
   await editor.locator("#export-save").click();
@@ -26,7 +28,7 @@ async function savedBytes(path: string, timeout: number) {
   throw new Error("The native download did not write " + path);
 }
 
-export async function exportImageAs(editor: SkApp, format: "transparent" | "svg", path: string) {
+export async function exportImageAs(editor: SkApp, format: Format, path: string) {
   const dialog = await downloadDialog(editor, format);
   await editor.answerDialog(dialog.id, path);
   const saved = await savedBytes(path, editor.timeout);

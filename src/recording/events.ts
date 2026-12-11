@@ -1,10 +1,13 @@
 import type { Layer, Mode, Paper, Shape, Stroke, Symmetry } from "../model";
 import type { View } from "../renderer";
+import type { CanvasSize } from "../document/canvas";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS } from "../document/rasterLimits";
 import { version as appVersion } from "../../package.json";
 import { budget, readLayers, readId, readPaper, readView, layers, layerId, view, type Context } from "./codec/drawing";
 import { bad, crc32, indexedCrc32, LayerTable, LIMITS, packChunk, Reader, transform, Writer } from "./codec/binary";
 import { WIRE } from "./codec/ids";
 import { readRecord, writeRecord } from "./codec/records";
+import { readCanvasSize, writeCanvasSize } from "./codec/canvas";
 export { joinBytes, LayerTable, packChunk } from "./codec/binary";
 export const RECORDING_MIME = "application/x-skathi-draw-events";
 
@@ -22,6 +25,7 @@ export interface DrawMeta {
 export interface DrawSnapshot {
   layers: readonly Layer[];
   active: string;
+  canvasSize?: CanvasSize | null;
 }
 
 export interface DrawUi {
@@ -36,6 +40,7 @@ export interface DrawUi {
 }
 
 export type DrawAtomic =
+  | { kind: "canvas-size"; size: CanvasSize | null }
   | { kind: "stroke"; layer: string; strokes: readonly Stroke[] }
   | {
       kind: "edit";
@@ -71,9 +76,14 @@ export interface DrawRecording {
 
 const MAGIC = [0x53, 0x4b, 0x45, 0x56];
 const FILE_MAJOR = 2,
-  FILE_MINOR = 0;
+  FILE_MINOR = 1;
 const context = (table = new LayerTable()): Context => ({ table, budget: budget() });
-export function recordingHeader(protectedFlag: boolean, created = Date.now(), version = appVersion) {
+export function recordingHeader(
+  protectedFlag: boolean,
+  created = Date.now(),
+  version = appVersion,
+  minor = FILE_MINOR,
+) {
   const fields = new Writer();
   fields.u32(Number(protectedFlag));
   fields.u64(created);
@@ -81,7 +91,7 @@ export function recordingHeader(protectedFlag: boolean, created = Date.now(), ve
   const w = new Writer();
   for (const v of MAGIC) w.byte(v);
   w.u16(FILE_MAJOR);
-  w.u16(FILE_MINOR);
+  w.u16(minor);
   w.block(fields.result());
   return w.result();
 }
@@ -145,6 +155,7 @@ export async function snapshotChunk(snapshot: DrawSnapshot, table = new LayerTab
   const w = new Writer();
   layers(w, snapshot.layers, context(table));
   layerId(w, table, snapshot.active);
+  if (snapshot.canvasSize !== undefined) writeCanvasSize(w, snapshot.canvasSize);
   return packChunk(WIRE.chunk.snapshot, await transform(w.result(), false));
 }
 
@@ -152,7 +163,7 @@ function readSnapshot(reader: Reader, ctx: Context): DrawSnapshot {
   const layers = readLayers(reader, ctx);
   const active = reader.left ? readId(reader, ctx.table) : layers[0]?.id;
   if (active === undefined || !layers.some((layer) => layer.id === active)) return bad("unknown active layer");
-  return { layers, active };
+  return { layers, active, ...(reader.left && { canvasSize: readCanvasSize(reader) }) };
 }
 export async function eventsChunk(batch: readonly DrawEvent[], previous: number, table = new LayerTable()) {
   const w = new Writer(),
@@ -212,10 +223,46 @@ function survivingChunk(bytes: Uint8Array, start: number) {
   }
   return false;
 }
+
+interface RecordingReadOptions {
+  requireComplete?: boolean;
+  reserveImage?: { pixels: number; pngBytes: number };
+}
+
+function checkImageSpace(
+  image: NonNullable<RecordingReadOptions["reserveImage"]>,
+  ctx: Context,
+  stored: number,
+  expanded: number,
+  chunks: number,
+) {
+  const { pixels, pngBytes } = image;
+  // One add-layer record contains its name, a four-point bucket stroke, the PNG and its affine transform.
+  const payload = pngBytes + LIMITS.string + 256;
+  const compressed = payload + 5 * Math.ceil(payload / 16_384) + 32;
+  if (
+    !Number.isSafeInteger(pixels) ||
+    pixels < 1 ||
+    pixels > MAX_IMAGE_PIXELS ||
+    !Number.isSafeInteger(pngBytes) ||
+    pngBytes < 1 ||
+    pngBytes > MAX_IMAGE_BYTES ||
+    pixels > ctx.budget.pixels ||
+    ctx.budget.points < 4 ||
+    ctx.budget.strokes < 1 ||
+    ctx.budget.records < 1 ||
+    chunks >= LIMITS.chunks ||
+    expanded + payload > LIMITS.expanded ||
+    compressed > LIMITS.chunk ||
+    stored + compressed > LIMITS.file
+  )
+    throw new Error("This image exceeds the remaining recording capacity. Stop the recording before importing it.");
+}
+
 export async function decodeRecording(
   bytes: Uint8Array,
   table = new LayerTable(),
-  { requireComplete = false } = {},
+  { requireComplete = false, reserveImage }: RecordingReadOptions = {},
 ): Promise<DrawRecording> {
   if (bytes.length > LIMITS.file) bad("file too large");
   const r = new Reader(bytes),
@@ -275,6 +322,7 @@ export async function decodeRecording(
   }
   if (!meta) return bad("missing canvas metadata");
   if (requireComplete && (!ended || r.left)) throw new Error("Part of the recording is missing or damaged.");
+  if (reserveImage) checkImageSpace(reserveImage, ctx, bytes.length, expanded, chunks);
   return {
     meta,
     initial,

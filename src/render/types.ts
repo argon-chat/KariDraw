@@ -4,7 +4,7 @@ export const SAMPLES = 4;
 export const LAYER_FORMAT: GPUTextureFormat = "rgba8unorm";
 export const DEPTH_FORMAT: GPUTextureFormat = "depth24plus-stencil8";
 export type CanvasFormat = ReturnType<GPU["getPreferredCanvasFormat"]>;
-export const MAX_EXPORT = 8192;
+export { MAX_CANVAS_SIDE as MAX_EXPORT } from "../document/canvas";
 export const GPU_CACHE_BYTES = 192 * 1024 * 1024;
 export const LAYER_CACHE_BYTES = 64 * 1024 * 1024;
 export const PAGE_VERTICES = 131070;
@@ -32,6 +32,8 @@ export interface Render {
   background: boolean;
   /** Paints the paper's dots or lines. */
   pattern: boolean;
+  /** Show the pasteboard around a fixed sheet at this display pixel ratio (navigator or eyedropper). */
+  pasteboardDpr?: number;
   layer?: string;
   rawLayer?: boolean;
   pair?: readonly [Layer, Layer];

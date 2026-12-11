@@ -9,12 +9,17 @@ import EditorPanels from "./components/EditorPanels.vue";
 import PlayerTransport from "./components/PlayerTransport.vue";
 import ShortcutsSheet from "./components/ShortcutsSheet.vue";
 import ProjectDialog from "./components/ProjectDialog.vue";
+import CanvasSizeDialog from "./components/CanvasSizeDialog.vue";
 
 const {
   book,
   surface,
   session,
   projects,
+  sizingCanvas,
+  applyCanvasSize,
+  dragOverFiles,
+  dropFile,
   canvas,
   showcase,
   chrome: { dark, sheet, notice },
@@ -24,6 +29,7 @@ const { ready, active, layers, strokeCount, documentBusy } = book;
 const { effective, selected, cursor, ready: drawable, error, drawing } = surface;
 const { state: recordState, shown: playFrame, cursor: playCursor, player } = session;
 const { loaded: inPlayer, hideUi: cleanPlayer } = player;
+const shownSize = computed(() => (playFrame.value ? playFrame.value.canvasSize : book.canvasSize.value));
 const lastStroke = computed(() => layers.value.find((l) => l.id === active.value)?.strokes.at(-1)?.tool ?? "");
 const hint = computed(() => ready.value && !error.value && !strokeCount.value && !drawing.value && !inPlayer.value);
 const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
@@ -38,8 +44,9 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
     :data-project-name="projects.name.value"
     :data-project-dirty="projects.dirty.value"
     :aria-busy="documentBusy"
-    @dragover.prevent
-    @drop="!projects.dialog.value && !projects.busy.value && session.drop($event)"
+    @dragover="dragOverFiles"
+    @drop="dropFile"
+    :data-canvas-size="shownSize ? shownSize.width + 'x' + shownSize.height : 'infinite'"
     :data-ready="ready && drawable ? 'true' : 'false'"
     :data-strokes="playFrame ? playFrame.layers.reduce((n, l) => n + l.strokes.length, 0) : strokeCount"
     :data-tool="mode"
@@ -52,7 +59,7 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
     :data-paper="paper"
     :data-symmetry="symmetry ? (symmetry.segments > 1 ? `radial-${symmetry.segments}` : 'mirror') : 'off'"
   >
-    <div class="editor-content" :inert="!!projects.dialog.value || projects.busy.value">
+    <div class="editor-content" :inert="!!projects.dialog.value || projects.busy.value || sizingCanvas">
       <canvas
         ref="canvas"
         class="surface"
@@ -107,9 +114,9 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
         </div>
         <PlayerTransport v-if="!cleanPlayer && !showcase" :player="player" />
       </template>
-      <p v-if="documentBusy || notice" class="notice pill" role="status">
-        {{ documentBusy ? "Applying changes…" : notice }}
-      </p>
+      <div v-if="documentBusy || notice" class="notice-area">
+        <p class="notice pill" role="status">{{ documentBusy ? "Applying changes…" : notice }}</p>
+      </div>
 
       <ShortcutsSheet v-if="sheet" @close="sheet = false" />
 
@@ -118,6 +125,12 @@ const tipParts = computed(() => tip.value?.text.split("  ") ?? []);
       </div>
     </div>
     <ProjectDialog v-if="projects.dialog.value" />
+    <CanvasSizeDialog
+      v-if="sizingCanvas"
+      :size="book.canvasSize.value"
+      @apply="applyCanvasSize"
+      @close="sizingCanvas = false"
+    />
   </main>
 </template>
 

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, readPng, type SkApp } from "@skathi-native/test";
 import { exportImageAs } from "./exports";
+import { checkCanvasSize } from "./canvasSize";
+import { checkImageImport } from "./imageImport";
 import { checkLayerOrder } from "./layers";
 import { checkProjectRecovery, checkProjects } from "./projects";
 
@@ -132,9 +134,11 @@ try {
   await app.close();
   app = await start([520, 600]);
   await checkProjectRecovery(app, profile);
+  await checkCanvasSize(app, profile);
+  await checkImageImport(app, profile);
   await app.expectNoErrors();
   console.log(
-    "Native editor passed at both window sizes, including pen input, GPU export, recovery and editable projects.",
+    "Native editor passed at both window sizes, including pen input, canvas sizing, image import, GPU export and project recovery.",
   );
 } catch (error) {
   console.error(error);

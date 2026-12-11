@@ -6,9 +6,12 @@ import ToolRail from "./ToolRail.vue";
 import Toolbar from "./Toolbar.vue";
 import ViewControls from "./ViewControls.vue";
 import Navigator from "./Navigator.vue";
+import CanvasSizeButton from "./CanvasSizeButton.vue";
 const {
   controls,
-  book: { layers },
+  book: { layers, canvasSize },
+  projects,
+  openCanvasSize,
   setMode,
   surface,
   session,
@@ -19,7 +22,7 @@ const { ready: drawable } = surface;
 const { loaded: inPlayer } = session.player;
 const ink = computed(() => INK[(session.shown.value?.ui.dark ?? dark.value) ? "dark" : "light"]);
 const viewState = { zoom: surface.zoom, angle: surface.angle };
-const navigatorVersion = computed(() => [layers.value, dark.value, paper.value]);
+const navigatorVersion = computed(() => [layers.value, canvasSize.value, dark.value, paper.value]);
 </script>
 
 <template>
@@ -55,6 +58,7 @@ const navigatorVersion = computed(() => [layers.value, dark.value, paper.value])
     :on-view="surface.onView"
     @centre="surface.centreOn"
   />
+  <CanvasSizeButton v-if="!inPlayer" :size="canvasSize" :disabled="!projects.available.value" @open="openCanvasSize" />
   <ViewControls
     :view="viewState"
     :navigator="navigatorOn"

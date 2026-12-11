@@ -61,5 +61,6 @@ export const WIRE = {
     ui: 11,
     view: 12,
     group: 13,
+    "canvas-size": 14,
   },
 } as const;

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { nextTick, ref } from "vue";
+import { DEFAULT_CANVAS, type CanvasSize } from "../src/document/canvas";
 import { createExtensionRegistry } from "../src/editor/extensions";
 import { usePreferences } from "../src/editor/preferences";
 
@@ -7,6 +8,7 @@ test("recent colours include adaptive ink, presets, sampled and custom colours, 
   let saved: unknown;
   const book = {
     ready: ref(true),
+    canvasSize: ref(DEFAULT_CANVAS),
     prefs: () => saved,
     savePrefs: (value: unknown) => {
       saved = structuredClone(value);
@@ -36,10 +38,25 @@ test("old preferences restore explicit paper and validated, deduplicated recent 
     recents: [null, "#abcdef", "ink", "#ABCDEF", 12],
     settings: { pen: { size: 10 } },
   };
-  const prefs = usePreferences({ ready: ref(true), prefs: () => saved, savePrefs() {} });
+  const prefs = usePreferences({ ready: ref(true), canvasSize: ref(null), prefs: () => saved, savePrefs() {} });
   expect(prefs.recents.value).toEqual(["#ABCDEF", "ink"]);
   expect(prefs.paper.value).toBe("dots");
   expect(prefs.settings.pen.size).toBe(10);
+});
+
+test("the export scale adapts to a large canvas and preserves the artist's saved choice", () => {
+  const canvasSize = ref<CanvasSize | null>({ width: 4100, height: 100 });
+  const prefs = usePreferences({
+    ready: ref(true),
+    canvasSize,
+    prefs: () => ({ version: 1, scale: 4 }),
+    savePrefs() {},
+  });
+  expect(prefs.effectiveExportScale.value).toBe(1);
+  canvasSize.value = { width: 2050, height: 100 };
+  expect(prefs.effectiveExportScale.value).toBe(2);
+  canvasSize.value = null;
+  expect(prefs.effectiveExportScale.value).toBe(4);
 });
 
 test("extensions contribute scoped commands and brush presets atomically and can unload independently", () => {

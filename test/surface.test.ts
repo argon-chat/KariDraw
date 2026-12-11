@@ -115,6 +115,29 @@ function editor(mode: Mode) {
   };
 }
 
+test("the pasteboard accepts navigation and a stroke that starts on the sheet can cross its edge", () => {
+  const ed = editor("pen");
+  ed.book.setCanvasSize({ width: 61, height: 31 });
+  ed.camera.setView({ x: 200, y: 120, angle: Math.PI / 2, zoom: 2 });
+  ed.h.down(pointer("pointerdown", 250, 120));
+  ed.h.up(pointer("pointerup", 250, 120));
+  expect(ed.book.strokeCount.value).toBe(0);
+  ed.h.down(pointer("pointerdown", 200, 125));
+  ed.h.move(pointer("pointermove", 250, 125));
+  ed.h.up(pointer("pointerup", 250, 125));
+  expect(ed.book.strokeCount.value).toBe(1);
+  expect(ed.layer().strokes[0]?.points.at(-6)).toBe(-25);
+  ed.o.mode.value = "hand";
+  ed.h.down(pointer("pointerdown", 260, 120));
+  ed.h.up(pointer("pointerup", 280, 125));
+  expect(ed.camera.view.x).toBe(220);
+  ed.book.setCanvasSize(null);
+  ed.o.mode.value = "pen";
+  ed.h.down(pointer("pointerdown", 440, 350));
+  ed.h.up(pointer("pointerup", 440, 350));
+  expect(ed.book.strokeCount.value).toBe(2);
+});
+
 for (const mode of ["pen", "brush", "lasso-fill"] as const) {
   test(`${mode} keeps hardware positions, pressure and timing across a fast reversal`, () => {
     const ed = editor(mode);

@@ -7,6 +7,13 @@ const decoded = new WeakMap<Uint8Array, RasterPlanes>();
 const decoding = new WeakMap<Uint8Array, Promise<RasterPlanes>>();
 export const cachedRaster = (patch: RasterPatch) => decoded.get(patch.png);
 
+/** The native decoder detaches its pixel view on close. Keep one bulk copy for rendering and picking. */
+export function cacheImagePixels(patch: RasterPatch, rgba: Uint8Array) {
+  const { x, y, width, height } = patch;
+  const light = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.byteLength / 4).slice();
+  decoded.set(patch.png, { x, y, width, height, light });
+}
+
 function bytes(pixels: Uint32Array) {
   return new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength);
 }

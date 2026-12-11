@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { canvasBounds, type CanvasSize } from "../document/canvas";
 import { union, type Bounds, type Point } from "../geometry";
 import { meshOf } from "../meshes";
 import type { Layer } from "../model";
@@ -7,8 +8,15 @@ import type { GetRenderer } from "./types";
 
 export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 16;
+const FIT_TOP = 56;
+const FIT_BOTTOM = 112;
+const FIT_SIDES = 96;
 
-export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => readonly Layer[]) {
+export function createSurfaceView(
+  getRenderer: GetRenderer,
+  layersOfBook: () => readonly Layer[],
+  displayedSize: () => CanvasSize | null = () => null,
+) {
   const zoom = ref(1);
   const angle = ref(0);
   let view: View = { zoom: 1, angle: 0, x: 0, y: 0 };
@@ -46,9 +54,15 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
     for (const fn of viewListeners) fn();
   }
 
+  function clampZoom(value: number) {
+    const sheet = displayedSize();
+    const side = Math.max(1, Math.min(size.w - FIT_SIDES, size.h - FIT_TOP - FIT_BOTTOM));
+    const minimum = sheet ? Math.min(MIN_ZOOM, side / Math.hypot(sheet.width, sheet.height)) : MIN_ZOOM;
+    return Math.min(MAX_ZOOM, Math.max(minimum, value));
+  }
+
   function zoomAt(x: number, y: number, factor: number) {
-    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom * factor));
-    setView(placed(toDoc(x, y), { x, y }, z, view.angle));
+    setView(placed(toDoc(x, y), { x, y }, clampZoom(view.zoom * factor), view.angle));
   }
 
   function rotateAt(x: number, y: number, a: number) {
@@ -63,11 +77,9 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
   const home = () => setView({ zoom: 1, angle: 0, x: size.w / 2, y: size.h / 2 });
 
   /** Fits the drawing between the title strip and the toolbar, at 100% at most, keeping the rotation. */
-  function fitContent(layers: readonly Layer[] = layersOfBook(), rotation = view.angle) {
-    const b = contentBounds(layers);
+  function fitContent(layers: readonly Layer[] = layersOfBook(), rotation = view.angle, sheet = displayedSize()) {
+    const b = sheet ? canvasBounds(sheet) : contentBounds(layers);
     if (!b) return home();
-    const top = 56;
-    const bottom = 112;
     const c = Math.cos(rotation);
     const s = Math.sin(rotation);
     const xs: number[] = [];
@@ -83,9 +95,10 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
     }
     const w = Math.max(...xs) - Math.min(...xs);
     const h = Math.max(...ys) - Math.min(...ys);
-    const z = Math.max(MIN_ZOOM, Math.min(1, (size.w - 96) / w, (size.h - top - bottom) / h));
+    const fit = Math.min(1, Math.max(1, size.w - FIT_SIDES) / w, Math.max(1, size.h - FIT_TOP - FIT_BOTTOM) / h);
+    const z = sheet ? fit : Math.max(MIN_ZOOM, fit);
     const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-    setView(placed(mid, { x: size.w / 2, y: top + (size.h - top - bottom) / 2 }, z, rotation));
+    setView(placed(mid, { x: size.w / 2, y: (size.h + FIT_TOP - FIT_BOTTOM) / 2 }, z, rotation));
   }
 
   function centreOn(x: number, y: number) {
@@ -111,13 +124,23 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
     return b;
   }
 
-  async function exportPng(scaleBy: number, background: boolean, pattern: boolean): Promise<Blob | null> {
+  function exportBounds(): Bounds | null {
+    const sheet = displayedSize();
+    if (sheet) return canvasBounds(sheet);
     const b = contentBounds();
-    const renderer = getRenderer();
-    if (!b || !renderer) return null;
+    if (!b) return null;
     const pad = 32;
-    const bounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
-    return renderer.exportPng(bounds, scaleBy, { background, pattern });
+    return { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+  }
+
+  async function exportPng(
+    scaleBy: number,
+    background: boolean,
+    pattern: boolean,
+    bounds = exportBounds(),
+  ): Promise<Blob | null> {
+    if (!bounds) return null;
+    return getRenderer()?.exportPng(bounds, scaleBy, { background, pattern }) ?? null;
   }
 
   /** The document corners of the window, clockwise from the top left. */
@@ -127,16 +150,22 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
   async function thumbnail(maxW: number, maxH: number) {
     const renderer = getRenderer();
     if (!renderer) return null;
-    let b = contentBounds();
+    const sheet = displayedSize();
+    let b = sheet ? canvasBounds(sheet) : contentBounds();
     if (!b) for (const p of viewport()) b = union(b, { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y });
     if (!b) return null;
-    const pad = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.08 + 16;
+    const span = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+    const pad = sheet ? span * 0.055 : span * 0.08 + 16;
     let bounds = { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
     const s = Math.min(maxW / (bounds.maxX - bounds.minX), maxH / (bounds.maxY - bounds.minY));
     const cx = (bounds.minX + bounds.maxX) / 2;
     const cy = (bounds.minY + bounds.maxY) / 2;
     bounds = { minX: cx - maxW / s / 2, maxX: cx + maxW / s / 2, minY: cy - maxH / s / 2, maxY: cy + maxH / s / 2 };
-    const image = await renderer.render(bounds, s, { background: true, pattern: false });
+    const image = await renderer.render(bounds, s, {
+      background: true,
+      pattern: false,
+      ...(sheet && { pasteboardDpr: devicePixelRatio || 1 }),
+    });
     return { ...image, bounds, scale: s };
   }
 
@@ -148,6 +177,7 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
     placed,
     setView,
     zoomAt,
+    clampZoom,
     zoomBy,
     zoomTo,
     rotateBy,
@@ -157,6 +187,7 @@ export function createSurfaceView(getRenderer: GetRenderer, layersOfBook: () => 
     centreOn,
     fit,
     exportPng,
+    exportBounds,
     thumbnail,
     viewport,
     contentBounds,

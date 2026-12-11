@@ -1,5 +1,5 @@
 import { estimateStrokeVertices, MAX_FILL_VERTICES } from "../ink";
-import { isColor, isTool, type RasterPatch, type Stroke } from "../model";
+import { isColor, isTool, type RasterPatch, type Stroke, type Tool } from "../model";
 import { pigmentDabCount } from "../pigments";
 import { LIMITS, Reader, Writer } from "../recording/codec/binary";
 import { enumerate, patch, readPatch, type Context } from "../recording/codec/drawing";
@@ -35,7 +35,7 @@ function checkPaint(stroke: Stroke, ctx: Context) {
     invalid("fill has too many intersecting edges");
 }
 
-function writeRaster(body: ProjectBody, p: RasterPatch, ctx: Context) {
+function writeRaster(body: ProjectBody, p: RasterPatch, ctx: Context, tool: Tool) {
   const planes = [p.png, p.darkPng, p.coveragePng].filter((plane) => plane !== undefined);
   if (
     planes.reduce((bytes, plane) => bytes + plane.length, 0) > LIMITS.chunk ||
@@ -49,15 +49,15 @@ function writeRaster(body: ProjectBody, p: RasterPatch, ctx: Context) {
   patch(w, p);
   // A file reported as saved must also be readable, including the CRCs of existing imported PNGs.
   const verified = new Reader(w.result());
-  readRaster(verified, ctx);
+  readRaster(verified, ctx, tool);
   if (verified.left) invalid("unexpected raster data");
   body.append(w);
 }
 
-function readRaster(r: Reader, ctx: Context) {
+function readRaster(r: Reader, ctx: Context, tool: Tool) {
   const x = r.float(),
     y = r.float();
-  const p = readPatch(r, ctx);
+  const p = readPatch(r, ctx, tool);
   if (
     Math.abs(x) > 2 ** 31 ||
     Math.abs(y) > 2 ** 31 ||
@@ -105,7 +105,7 @@ export function writeProjectStroke(body: ProjectBody, stroke: Stroke, ctx: Conte
   body.append(w);
   writePoints(body, stroke.points, 7, ctx);
   for (const ring of stroke.contours ?? []) writePoints(body, ring, 2, ctx);
-  if (stroke.patch) writeRaster(body, stroke.patch, ctx);
+  if (stroke.patch) writeRaster(body, stroke.patch, ctx, stroke.tool);
   checkPaint(stroke, ctx);
 }
 
@@ -133,7 +133,7 @@ export function readProjectStroke(r: Reader, ctx: Context): Stroke {
     stroke.contours = [];
     for (let i = 0; i < contourCount; i++) stroke.contours.push(readPoints(r, 2, ctx));
   }
-  if (flags & 64) stroke.patch = readRaster(r, ctx);
+  if (flags & 64) stroke.patch = readRaster(r, ctx, tool);
   checkPaint(stroke, ctx);
   return stroke;
 }

@@ -5,6 +5,7 @@ declare const shader: ShaderDescriptor<
   {
     readonly "cover": { readonly stage: "vertex" };
     readonly "fsGrid": { readonly stage: "fragment" };
+    readonly "fsPasteboard": { readonly stage: "fragment" };
     readonly "vsRing": { readonly stage: "vertex" };
     readonly "fsRing": { readonly stage: "fragment" };
     readonly "vsMark": { readonly stage: "vertex" };
@@ -12,7 +13,7 @@ declare const shader: ShaderDescriptor<
   },
   {
     readonly "Mark": Struct<{ "position": WgslType; "local": WgslType; "color": WgslType; "fill": WgslType; "params": WgslType }, "Mark">;
-    readonly "View": Struct<{ "xform": WgslType; "size": WgslType; "ink": WgslType; "paper": WgslType; "cursor": WgslType; "grid": WgslType }, "View">;
+    readonly "View": Struct<{ "xform": WgslType; "size": WgslType; "ink": WgslType; "paper": WgslType; "cursor": WgslType; "grid": WgslType; "sheet": WgslType }, "View">;
   },
   {
     readonly "view": "view";

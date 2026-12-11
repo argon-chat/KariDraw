@@ -5,6 +5,7 @@ import { fraction16 } from "../precision";
 import { applyCommand, type PersistDocument } from "./applyCommand";
 import { commandMutation, type Command, type Properties, type Copies, type AtomicCommand } from "./commands";
 import type { ProjectBinding } from "./fileBinding";
+import { DEFAULT_CANVAS, sameCanvasSize, validCanvasSize, type CanvasSize } from "./canvas";
 
 export interface DocumentSnapshot extends DrawSnapshot {
   revision: number;
@@ -46,6 +47,7 @@ export function createDrawing(persist: PersistDocument) {
 
   const layers = shallowRef<readonly Layer[]>([blank(1)]);
   const active = ref("layer-1");
+  const canvasSize = shallowRef<CanvasSize | null>(DEFAULT_CANVAS);
   const ready = ref(false);
   const documentBusy = ref(false);
   const done = shallowRef<readonly HistoryStep[]>([]);
@@ -59,9 +61,15 @@ export function createDrawing(persist: PersistDocument) {
   const index = (id: string) => layers.value.findIndex((l) => l.id === id);
 
   function apply(command: Command, forward: boolean) {
-    const next = applyCommand({ layers: layers.value, active: active.value }, command, forward, persist);
+    const next = applyCommand(
+      { layers: layers.value, active: active.value, canvasSize: canvasSize.value },
+      command,
+      forward,
+      persist,
+    );
     layers.value = next.layers;
     active.value = next.active;
+    canvasSize.value = next.canvasSize ?? null;
   }
 
   function run(c: Command, stroke = false) {
@@ -125,6 +133,31 @@ export function createDrawing(persist: PersistDocument) {
   function addLayer() {
     const n = nextLayerNumber();
     run({ kind: "add-layer", layer: blank(n), index: index(active.value) + 1 });
+  }
+
+  function insertImageLayer(name: string, strokes: readonly Stroke[]) {
+    if (!ready.value || documentBusy.value || !strokes.length || !name.trim()) return false;
+    const at = index(active.value);
+    if (at < 0) return false;
+    const layer = {
+      ...blank(nextLayerNumber()),
+      name: name.trim(),
+      strokes: strokes.map((s) => ({ ...s, seq: nextSeq() })),
+    };
+    run({ kind: "add-layer", layer, index: at + 1 });
+    return true;
+  }
+
+  function setCanvasSize(size: CanvasSize | null) {
+    if (
+      !ready.value ||
+      documentBusy.value ||
+      (size !== null && !validCanvasSize(size)) ||
+      sameCanvasSize(canvasSize.value, size)
+    )
+      return false;
+    run({ kind: "canvas-size", from: canvasSize.value, to: size && { width: size.width, height: size.height } });
+    return true;
   }
 
   function duplicateLayer(id: string) {
@@ -266,34 +299,43 @@ export function createDrawing(persist: PersistDocument) {
     persist();
   }
 
-  function replaceLayers(after: readonly Layer[]) {
+  function replacement(after: readonly Layer[], activeId: string, size: CanvasSize | null): Command {
     for (const l of after) for (const s of l.strokes) seq = Math.max(seq, s.seq + 1);
-    run({ kind: "replace", before: layers.value, after });
+    const steps: AtomicCommand[] = [{ kind: "replace", before: layers.value, after }];
+    if (!sameCanvasSize(canvasSize.value, size))
+      steps.push({
+        kind: "canvas-size",
+        from: canvasSize.value,
+        to: size && { width: size.width, height: size.height },
+      });
+    return { kind: "group", steps, active: activeId, previous: active.value };
   }
 
-  function replace(after: readonly Layer[]) {
-    replaceLayers(
-      after.map((l) => {
-        const opacity = fraction16(l.opacity);
-        return l.opacity === opacity ? l : { ...l, opacity };
-      }),
-    );
+  function replace(after: readonly Layer[], activeId = active.value, size = canvasSize.value) {
+    if (!ready.value || documentBusy.value) return;
+    const normalized = after.map((l) => {
+      const opacity = fraction16(l.opacity);
+      return l.opacity === opacity ? l : { ...l, opacity };
+    });
+    run(replacement(normalized, activeId, size));
   }
 
-  function recoverDocument(after: readonly Layer[], activeId: string, lastRevision: number) {
-    for (const l of after) for (const s of l.strokes) seq = Math.max(seq, s.seq + 1);
-    apply({ kind: "replace", before: layers.value, after }, true);
-    selectLayer(activeId);
+  function recoverDocument(
+    after: readonly Layer[],
+    activeId: string,
+    lastRevision: number,
+    size: CanvasSize | null = null,
+  ) {
+    apply(replacement(after, activeId, size), true);
     revision = lastRevision;
     contentState.value = lastRevision;
     done.value = [];
     undone.value = [];
   }
 
-  function startDocument(after: readonly Layer[], activeId: string) {
+  function startDocument(after: readonly Layer[], activeId: string, size: CanvasSize | null = null) {
     if (!ready.value || documentBusy.value) return false;
-    replaceLayers(after);
-    selectLayer(activeId);
+    run(replacement(after, activeId, size));
     done.value = [];
     undone.value = [];
     return true;
@@ -307,6 +349,8 @@ export function createDrawing(persist: PersistDocument) {
   return {
     layers,
     active,
+    canvasSize,
+    setCanvasSize,
     ready,
     documentBusy,
     canUndo,
@@ -317,6 +361,7 @@ export function createDrawing(persist: PersistDocument) {
     addStrokes,
     edit,
     addLayer,
+    insertImageLayer,
     duplicateLayer,
     mergeDown,
     deleteLayer,
@@ -340,6 +385,7 @@ export function createDrawing(persist: PersistDocument) {
     snapshot: (): DocumentSnapshot => ({
       layers: layers.value,
       active: active.value,
+      canvasSize: canvasSize.value,
       seq,
       revision,
       state: contentState.value,
@@ -347,6 +393,7 @@ export function createDrawing(persist: PersistDocument) {
     restore(saved: DocumentSnapshot) {
       layers.value = saved.layers;
       active.value = saved.active;
+      canvasSize.value = saved.canvasSize ?? null;
       seq = saved.seq;
       revision = saved.revision;
       contentState.value = saved.state ?? saved.revision;

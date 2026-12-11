@@ -4,6 +4,7 @@ import { upgradeRaster } from "../platform/rasterImages";
 import type { StrokeWrite } from "./applyCommand";
 import type { DocumentSnapshot } from "./drawing";
 import { isProjectBinding, type ProjectBinding } from "./fileBinding";
+import { validCanvasSize, type CanvasSize } from "./canvas";
 
 interface StrokeRecord extends Stroke {
   layer: string;
@@ -14,6 +15,7 @@ interface DocumentRecord {
   revision?: number;
   state?: number;
   file?: ProjectBinding;
+  canvasSize?: CanvasSize | null;
   layers: (Omit<Layer, "strokes" | "opacity"> & { opacity?: number })[];
   active: string;
   seq: number;
@@ -93,6 +95,7 @@ export function documentHeader(snapshot: DocumentSnapshot): DocumentRecord {
     revision: snapshot.revision,
     state: snapshot.state,
     ...(snapshot.file && { file: snapshot.file }),
+    ...(snapshot.canvasSize !== undefined && { canvasSize: snapshot.canvasSize }),
     layers: snapshot.layers.map(({ strokes: _strokes, ...properties }) => properties),
     active: snapshot.active,
     seq: snapshot.seq,
@@ -139,6 +142,14 @@ export async function readDocument(database: IDBDatabase) {
     prefs,
     upgrades,
     migrateHeader: doc.version === 1,
-    snapshot: { layers, active, seq: top, revision, state, file },
+    snapshot: {
+      layers,
+      active,
+      seq: top,
+      revision,
+      state,
+      file,
+      canvasSize: validCanvasSize(doc.canvasSize) ? doc.canvasSize : null,
+    },
   };
 }

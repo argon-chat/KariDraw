@@ -1,4 +1,5 @@
 import { computed, reactive, ref, watch } from "vue";
+import { canvasExportScale } from "../document/canvas";
 import {
   defaultSettings,
   isColor,
@@ -57,7 +58,9 @@ export function applyToolSettings(tool: Tool, target: ToolSettings, values: unkn
   }
 }
 
-export function usePreferences(book: Pick<ReturnType<typeof useSketchbook>, "ready" | "prefs" | "savePrefs">) {
+export function usePreferences(
+  book: Pick<ReturnType<typeof useSketchbook>, "ready" | "prefs" | "savePrefs" | "canvasSize">,
+) {
   const mode = ref<Mode>("pen");
   const lastTool = ref<Tool>("pen");
   const inkTool = ref<Ink>("pen");
@@ -69,7 +72,8 @@ export function usePreferences(book: Pick<ReturnType<typeof useSketchbook>, "rea
   const symmetry = ref<Symmetry | null>(null);
   const lastSymmetry = ref<Symmetry>({ mirror: true, segments: 1, x: 0, y: 0 });
   const exportFormat = ref<ExportFormat>("png");
-  const exportScale = ref(2);
+  const exportScale = ref(1);
+  const effectiveExportScale = computed(() => canvasExportScale(book.canvasSize.value, exportScale.value));
   const exportPattern = ref(false);
   const navigatorOn = ref(false);
 
@@ -154,6 +158,7 @@ export function usePreferences(book: Pick<ReturnType<typeof useSketchbook>, "rea
     lastSymmetry,
     exportFormat,
     exportScale,
+    effectiveExportScale,
     exportPattern,
     navigatorOn,
     selectMode,

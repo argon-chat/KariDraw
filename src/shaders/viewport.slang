@@ -12,6 +12,8 @@ struct View
     float4 cursor;
     /// Opacity, spacing in document units, pattern (1 dots, 2 ruled, 3 squared).
     float4 grid;
+    /// Half the sheet width and height in document units, then display pixels per CSS pixel.
+    float4 sheet;
 
     float4 clip(float2 px)
     {

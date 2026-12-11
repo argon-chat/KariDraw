@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, watch, type Ref } from "vue";
 import { appWindow } from "skathi:app";
 import { isBlankDrawing } from "../document/drawing";
+import { DEFAULT_CANVAS, sameCanvasSize } from "../document/canvas";
 import { encodeProject } from "../document/projectFile";
 import type { Paper } from "../model";
 import { existingFile, fileErrorIs } from "../platform/fileWrites";
@@ -48,7 +49,9 @@ export function useProjectFiles(
     const saved = binding.value;
     return saved
       ? book.contentState.value !== saved.state || book.active.value !== saved.active || paper.value !== saved.paper
-      : paper.value !== startingPaper.value || !isBlankDrawing(book.layers.value);
+      : paper.value !== startingPaper.value ||
+          !sameCanvasSize(book.canvasSize.value, DEFAULT_CANVAS) ||
+          !isBlankDrawing(book.layers.value);
   });
   const available = computed(
     () =>
@@ -99,7 +102,7 @@ export function useProjectFiles(
     surface.clearSelection();
     if (next.kind === "open") {
       const { project, handle, size, modified } = next.file;
-      if (!book.startDocument(project.layers, project.active)) return;
+      if (!book.startDocument(project.layers, project.active, project.canvasSize ?? null)) return;
       paper.value = project.paper;
       book.bindProject({
         handle,
@@ -117,11 +120,10 @@ export function useProjectFiles(
           ? poppyStudy(book.nextSeq)
           : [{ id: "layer-1", name: "Layer 1", visible: true, opacity: 1, strokes: [] }];
       const active = layers.at(-1);
-      if (!active || !book.startDocument(layers, active.id)) return;
+      if (!active || !book.startDocument(layers, active.id, DEFAULT_CANVAS)) return;
       book.bindProject();
       startingPaper.value = paper.value;
-      if (next.kind === "sample") surface.fitContent(layers, 0);
-      else surface.home();
+      surface.fitContent(layers, 0);
     }
     pending = undefined;
     dialog.value = null;
@@ -160,7 +162,12 @@ export function useProjectFiles(
     const active = book.active.value;
     const state = book.contentState.value;
     const background = paper.value;
-    const bytes = await encodeProject({ layers: book.layers.value, active, paper: background });
+    const bytes = await encodeProject({
+      layers: book.layers.value,
+      active,
+      paper: background,
+      canvasSize: book.canvasSize.value,
+    });
     if (!target) {
       if (!directory || !newName) throw new Error("Choose a folder and file name.");
       // Encode first. Recheck after encoding in case another writer just created this name.

@@ -1,12 +1,13 @@
 import { computed, ref } from "vue";
+import { insideCanvas } from "../document/canvas";
 import type { Point } from "../geometry";
-import { clamp, isTool, type Mode } from "../model";
+import { isTool, type Mode } from "../model";
 import type { createGuides } from "./guides";
 import type { createPaint, PaintGesture } from "./paint";
 import type { SelectionGesture, SelectionTool } from "./selection";
 import { CURSORS, type Handle } from "./selectionFrame";
 import type { GetRenderer, SurfaceOptions } from "./types";
-import { MAX_ZOOM, MIN_ZOOM, type SurfaceView } from "./view";
+import type { SurfaceView } from "./view";
 
 type Gesture =
   | PaintGesture
@@ -137,8 +138,11 @@ export function createSurfaceInput(
 
   function press(e: PointerEvent) {
     const m = effective.value;
+    const sheet = o.book.canvasSize.value;
+    const point = camera.toDoc(e.clientX, e.clientY);
+    if (sheet && m !== "hand" && m !== "select" && !insideCanvas(sheet, point.x, point.y)) return;
     if (m === "hand") startPan(e.pointerId, e.clientX, e.clientY);
-    else if (m === "bucket") gesture = { kind: "bucket", id: e.pointerId, point: camera.toDoc(e.clientX, e.clientY) };
+    else if (m === "bucket") gesture = { kind: "bucket", id: e.pointerId, point };
     else if (m === "select") gesture = selection.press(e);
     else if (m === "shape") gesture = paint.startShape(e);
     else if (m === "eyedropper") {
@@ -228,7 +232,7 @@ export function createSurfaceInput(
       contact.y = e.clientY;
       if (g?.kind === "pinch") {
         const { x, y, distance, angle } = pinchState(g.first, g.second);
-        const zoom = clamp((g.zoom * distance) / g.distance, MIN_ZOOM, MAX_ZOOM);
+        const zoom = camera.clampZoom((g.zoom * distance) / g.distance);
         const turn = g.viewAngle + angle - g.angle;
         const snap = Math.round(turn / (Math.PI / 2)) * (Math.PI / 2);
         camera.setView(camera.placed(g.doc, { x, y }, zoom, Math.abs(turn - snap) < 0.06 ? snap : turn));

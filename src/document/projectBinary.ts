@@ -1,5 +1,6 @@
 import { LayerTable, Reader, Writer } from "../recording/codec/binary";
 import { budget, type Context } from "../recording/codec/drawing";
+import { MAX_PROJECT_RASTER_PIXELS } from "./rasterLimits";
 
 export const MAX_BODY_BYTES = 128 * 1024 * 1024;
 export const PROJECT_LAYERS = 65_536;
@@ -9,7 +10,8 @@ export function projectContext(): Context {
   // This is a document, so the budgets apply once to the complete drawing.
   limits.points = 3_000_000;
   limits.strokes = 200_000;
-  limits.pixels = 32_000_000;
+  limits.pixels = MAX_PROJECT_RASTER_PIXELS;
+  limits.paintPixels = MAX_PROJECT_RASTER_PIXELS;
   limits.dabs = 4_000_000;
   return { table: new LayerTable(), budget: limits };
 }

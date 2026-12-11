@@ -17,6 +17,7 @@ import { crc32, indexedCrc32, LIMITS, Reader, Writer, transform } from "../src/r
 import { PlaybackTimeline } from "../src/recording/timeline";
 import { WIRE } from "../src/recording/codec/ids";
 import { encodeFixture, fixture, fixtureStrokes, pixelPng } from "./fixtureV2";
+import { solidPng } from "./rasterFixture";
 const golden = new URL("./fixtures/all-events-v2.0.skev", import.meta.url);
 const prefix = () => [recordingHeader(false, 100, "0.1.0"), metaChunk(fixture.meta)];
 const frame = async (payload: Uint8Array) => packChunk(WIRE.chunk.events, await transform(payload, false));
@@ -35,6 +36,32 @@ test("bristle and legacy soft brush tips round-trip in the same recording", asyn
   const event = recording.events[0];
   if (event?.kind !== "stroke") throw new Error("Missing brush strokes");
   expect(event.strokes.map((stroke) => stroke.bristle)).toEqual([undefined, true]);
+});
+
+test("an image reservation accounts for every recorded pixel even when the PNGs compress to a small file", async () => {
+  const width = 4096,
+    height = 1024,
+    count = 15;
+  const png = solidPng(width, height);
+  const strokes = Array.from({ length: count }, (_, i) => ({
+    seq: i + 1,
+    tool: "bucket" as const,
+    color: "ink" as const,
+    width: 1,
+    points: [0, 0, 1, 0, 0, 0, 0],
+    patch: { x: 0, y: 0, width, height, png },
+  }));
+  const snapshot = await snapshotChunk({
+    layers: [{ id: "layer-1", name: "References", visible: true, opacity: 1, strokes }],
+    active: "layer-1",
+  });
+  const file = joinBytes([...prefix(), snapshot, endChunk(0, 0)]);
+  const remaining = LIMITS.pixels - width * height * count;
+  expect(remaining).toBeGreaterThan(0);
+  const check = (pixels: number) =>
+    decodeRecording(file, undefined, { requireComplete: true, reserveImage: { pixels, pngBytes: png.length } });
+  expect((await check(remaining)).initial?.layers[0]?.strokes).toHaveLength(count);
+  await expect(check(remaining + 1)).rejects.toThrow("remaining recording capacity");
 });
 test("wire identifiers are permanent", () => {
   expect(WIRE).toEqual({
@@ -100,6 +127,7 @@ test("wire identifiers are permanent", () => {
       ui: 11,
       view: 12,
       group: 13,
+      "canvas-size": 14,
     },
   });
 });

@@ -5,7 +5,16 @@ import type { createDrawing } from "../document/drawing";
 
 export type SurfaceDocument = Pick<
   ReturnType<typeof createDrawing>,
-  "layers" | "active" | "ready" | "documentBusy" | "edit" | "nextSeq" | "addStrokes" | "revision" | "mergeDown"
+  | "layers"
+  | "active"
+  | "canvasSize"
+  | "ready"
+  | "documentBusy"
+  | "edit"
+  | "nextSeq"
+  | "addStrokes"
+  | "revision"
+  | "mergeDown"
 >;
 export type GetRenderer = () => Renderer | null;
 

@@ -41,6 +41,7 @@ export interface SvgOptions {
   background: boolean;
   pattern: Paper | null;
   patternOpacity: number;
+  clipToCanvas?: boolean;
 }
 
 const escape = (s: string) => s.replace(/[<>&"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -60,6 +61,7 @@ export async function toSvg(layers: readonly Layer[], o: SvgOptions): Promise<st
     body.push(`<rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="url(#paper)"/>`);
   }
   const area = `x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}"`;
+  if (o.clipToCanvas) defs.push(`<clipPath id="canvas" clipPathUnits="userSpaceOnUse"><rect ${area}/></clipPath>`);
   let below: string | null = null;
   let opaqueFilter = false;
   const mask = (body: string, alpha = false) => {
@@ -171,7 +173,7 @@ export async function toSvg(layers: readonly Layer[], o: SvgOptions): Promise<st
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" width="${Math.ceil(w)}" height="${Math.ceil(h)}">` +
     (defs.length ? `<defs>${defs.join("")}</defs>` : "") +
-    body.join("") +
+    (o.clipToCanvas ? `<g clip-path="url(#canvas)">${body.join("")}</g>` : body.join("")) +
     "</svg>\n"
   );
 }

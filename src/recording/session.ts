@@ -9,6 +9,7 @@ import type { View } from "../renderer";
 import type { useSketchbook } from "../sketchbook";
 import type { useSurface } from "../surface";
 import { isBlankDrawing } from "../document/drawing";
+import { sameCanvasSize } from "../document/canvas";
 import { downloadBlob } from "../platform/fileWrites";
 
 interface Options {
@@ -118,14 +119,14 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
   }
   function present(frame: PlayerFrame) {
     shown.value = frame;
-    surface.present(frame.layers, frame.ui.dark ?? false, frame.ui.paper ?? "plain");
+    surface.present(frame.layers, frame.ui.dark ?? false, frame.ui.paper ?? "plain", frame.canvasSize);
     const key =
       player.camera.value === "fit"
-        ? [player.finalLayers.value, innerWidth, innerHeight]
+        ? [player.finalLayers.value, frame.canvasSize?.width, frame.canvasSize?.height, innerWidth, innerHeight]
         : [frame.view.x, frame.view.y, frame.view.angle, frame.view.zoom, innerWidth, innerHeight];
     if (key.length !== cameraKey.length || key.some((v, i) => v !== cameraKey[i])) {
       cameraKey = key;
-      if (player.camera.value === "fit") surface.fitContent(player.finalLayers.value, 0);
+      if (player.camera.value === "fit") surface.fitContent(player.finalLayers.value, 0, frame.canvasSize);
       else {
         const scale = Math.min(innerWidth / authorWidth, innerHeight / authorHeight);
         surface.setView({
@@ -167,8 +168,7 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
       cursor.value = null;
       cameraKey = [];
       if (keep) {
-        book.replace(frame.layers);
-        book.selectLayer(frame.active);
+        book.replace(frame.layers, frame.active, frame.canvasSize);
         restore(frame);
       } else if (originalView) surface.setView(originalView);
       originalView = null;
@@ -190,8 +190,8 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
   }
   const start = (metadata = { title: title.value, author: author.value }) =>
     task(async () => {
-      const { layers, active } = book;
-      const empty = isBlankDrawing(layers.value);
+      const { layers, active, canvasSize } = book;
+      const empty = canvasSize.value === null && isBlankDrawing(layers.value);
       known = new WeakSet();
       recordedUi = { paper: ui.value.paper ?? "plain", dark: ui.value.dark ?? false, active: active.value };
       await rec.start(
@@ -205,7 +205,7 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
           ...(metadata.title && { title: metadata.title }),
           ...(metadata.author && { author: metadata.author }),
         },
-        empty ? null : { layers: layers.value, active: active.value },
+        empty ? null : { layers: layers.value, active: active.value, canvasSize: canvasSize.value },
         protect.value,
         book.revision(),
       );
@@ -317,17 +317,35 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
         generation: rec.generation,
         revision: book.revision(),
         at: rec.elapsed,
-        action: reconcileDrawing(last.layers, book.layers.value, book.active.value),
+        action: reconcileDrawing(last, {
+          layers: book.layers.value,
+          active: book.active.value,
+          canvasSize: book.canvasSize.value,
+        }),
       },
     ];
+  }
+  async function checkImageCapacity(pixels: number, pngBytes: number) {
+    if (rec.state === "idle" || rec.state === "stopped") return;
+    if (rec.state === "error") throw new Error("Resolve the recording error before importing an image.");
+    if (book.layers.value.length >= LIMITS.layers)
+      throw new Error(
+        `The recording supports up to ${LIMITS.layers} layers. Stop the recording before adding another layer.`,
+      );
+    const edits = rec.state === "paused" ? await pendingEdits() : [];
+    const bytes = await rec.bytes(undefined, edits);
+    await decodeRecording(bytes, undefined, { requireComplete: true, reserveImage: { pixels, pngBytes } });
   }
   async function reconcile() {
     if (rec.state !== "paused" && rec.state !== "recording") return;
     const saved = rec.savedDocumentRevision;
     const last = new PlaybackTimeline(await rec.readDocument()).final;
     recordedUi = last.ui;
-    if (book.revision() < saved) {
-      book.recoverDocument(last.layers, last.active, saved);
+    if (
+      book.revision() < saved ||
+      (book.revision() === saved && !sameCanvasSize(last.canvasSize, book.canvasSize.value))
+    ) {
+      book.recoverDocument(last.layers, last.active, saved, last.canvasSize);
       await book.flush();
     }
     if (book.revision() === saved && rec.state === "recording") {
@@ -431,6 +449,7 @@ export function useRecordingSession({ book, surface, ui, notify, dismiss, restor
     shown,
     cursor,
     start,
+    checkImageCapacity,
     pause,
     resume,
     stop,

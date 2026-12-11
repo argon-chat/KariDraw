@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { INK, PAPER, rgb, type Layer, type Paper } from "./model";
+import type { CanvasSize } from "./document/canvas";
 import type { DrawMutation } from "./recording/events";
 import { Renderer } from "./renderer";
 import { cachedRaster } from "./platform/rasterImages";
@@ -24,10 +25,12 @@ export function useSurface(o: SurfaceOptions) {
   let renderer: Renderer | null = null;
   let closed = false;
   let playback = false;
+  let previewSize: CanvasSize | null = null;
   let previewPaper = "";
   const getRenderer = () => renderer;
   const activeLayer = () => book.layers.value.find((l) => l.id === book.active.value && l.visible) ?? null;
-  const camera = createSurfaceView(getRenderer, () => book.layers.value);
+  const displayedSize = () => (playback ? previewSize : book.canvasSize.value);
+  const camera = createSurfaceView(getRenderer, () => book.layers.value, displayedSize);
   const selection = createSelection(book, camera, getRenderer, activeLayer, (patch, index) => {
     const planes = cachedRaster(patch);
     if (!planes) return true;
@@ -60,6 +63,16 @@ export function useSurface(o: SurfaceOptions) {
     input.hover.value = null;
   });
   watch([o.dark, o.paper], editorTheme);
+  watch(book.canvasSize, (size) => {
+    if (!playback) renderer?.setCanvasSize(size);
+  });
+  let initialView = true;
+  function fitInitialSheet() {
+    if (!initialView || !book.ready.value || !camera.size.w) return;
+    initialView = false;
+    if (!playback && book.canvasSize.value) camera.fitContent(book.layers.value, 0);
+  }
+  watch(book.ready, fitInitialSheet, { flush: "sync" });
   watch(o.symmetry, () => renderer?.invalidateOverlay(), { deep: true });
 
   onMounted(async () => {
@@ -67,6 +80,7 @@ export function useSurface(o: SurfaceOptions) {
     if (!el) return;
     // Recording recovery may restore a view while the GPU adapter is opening.
     camera.fit();
+    fitInitialSheet();
     addEventListener("resize", camera.fit);
     addEventListener("blur", input.blur);
     try {
@@ -79,6 +93,7 @@ export function useSurface(o: SurfaceOptions) {
       gpu.overlay = () => guides.buildOverlay(input.selectionGesture, playback);
       camera.fit();
       gpu.setView(camera.view);
+      gpu.setCanvasSize(displayedSize());
       editorTheme();
       gpu.setLayers(book.layers.value);
       ready.value = true;
@@ -118,10 +133,13 @@ export function useSurface(o: SurfaceOptions) {
       input.clearSelection();
       guides.dismiss(true);
       playback = true;
+      previewSize = null;
       previewPaper = "";
       renderer?.setCursor(0, 0, 0, false);
     },
-    present(layers: readonly Layer[], dark: boolean, paper: Paper) {
+    present(layers: readonly Layer[], dark: boolean, paper: Paper, canvasSize: CanvasSize | null = null) {
+      previewSize = canvasSize;
+      renderer?.setCanvasSize(canvasSize);
       const key = paper + dark;
       if (key !== previewPaper) {
         setTheme(dark, paper);
@@ -131,6 +149,8 @@ export function useSurface(o: SurfaceOptions) {
     },
     endPlayback() {
       playback = false;
+      previewSize = null;
+      renderer?.setCanvasSize(book.canvasSize.value);
       renderer?.setLayers(book.layers.value);
       editorTheme();
     },
@@ -169,6 +189,7 @@ export function useSurface(o: SurfaceOptions) {
     centre: () => camera.toDoc(camera.size.w / 2, camera.size.h / 2),
     hasContent: () => camera.contentBounds() !== null,
     bounds: camera.contentBounds,
+    exportBounds: camera.exportBounds,
     selection: selection.selection,
     clearSelection: input.clearSelection,
     selectAll: selection.selectAll,

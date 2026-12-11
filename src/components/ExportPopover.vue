@@ -2,8 +2,16 @@
 import Icon, { type IconName } from "./Icon.vue";
 
 import type { ExportFormat as Format } from "../editor/preferences";
+import { canvasExportScale, EXPORT_SCALES, type CanvasSize } from "../document/canvas";
 
-defineProps<{ format: Format; scale: number; pattern: boolean; paper: boolean; busy: boolean }>();
+defineProps<{
+  format: Format;
+  scale: number;
+  canvas: CanvasSize | null;
+  pattern: boolean;
+  paper: boolean;
+  busy: boolean;
+}>();
 const emit = defineEmits<{
   format: [Format];
   scale: [number];
@@ -45,19 +53,23 @@ const formats: { id: Format; name: string; detail: string; icon: IconName }[] = 
       <span class="label">Scale</span>
       <div class="segmented compact" role="radiogroup" aria-label="Scale">
         <button
-          v-for="s in [1, 2, 4]"
+          v-for="s in EXPORT_SCALES"
           :id="`scale-${s}`"
           :key="s"
           class="seg"
           :class="{ on: s === scale }"
           role="radio"
           :aria-checked="s === scale"
+          :disabled="s !== canvasExportScale(canvas, s)"
           @click="emit('scale', s)"
         >
           {{ s }}×
         </button>
       </div>
     </div>
+    <p v-if="canvas" id="export-dimensions" class="dimensions">
+      {{ canvas.width * (format === "svg" ? 1 : scale) }} × {{ canvas.height * (format === "svg" ? 1 : scale) }} px
+    </p>
     <button
       id="export-pattern"
       class="item"
@@ -153,6 +165,16 @@ const formats: { id: Format; name: string; detail: string; icon: IconName }[] = 
 }
 .compact {
   width: 132px;
+}
+.dimensions {
+  margin: 3px 10px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #ceced4;
+}
+.seg:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 .buttons {
   display: flex;

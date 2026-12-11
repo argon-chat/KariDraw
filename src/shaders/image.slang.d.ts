@@ -9,7 +9,7 @@ declare const shader: ShaderDescriptor<
   {
     readonly "Model": Struct<{ "m": WgslType; "t": WgslType }, "Model">;
     readonly "StrokeVertex": Struct<{ "position": WgslType; "attr": WgslType; "color": WgslType; "depth": WgslType; "along": WgslType }, "StrokeVertex">;
-    readonly "View": Struct<{ "xform": WgslType; "size": WgslType; "ink": WgslType; "paper": WgslType; "cursor": WgslType; "grid": WgslType }, "View">;
+    readonly "View": Struct<{ "xform": WgslType; "size": WgslType; "ink": WgslType; "paper": WgslType; "cursor": WgslType; "grid": WgslType; "sheet": WgslType }, "View">;
   },
   {
     readonly "view": "view";

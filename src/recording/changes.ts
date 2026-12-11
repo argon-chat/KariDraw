@@ -1,5 +1,6 @@
-import type { DrawAction, DrawAtomic, DrawMutation, DrawUi } from "./events";
+import type { DrawAction, DrawAtomic, DrawMutation, DrawSnapshot, DrawUi } from "./events";
 import type { Layer, Stroke, Symmetry } from "../model";
+import { sameCanvasSize } from "../document/canvas";
 
 export interface JournalEdit {
   generation: number;
@@ -40,8 +41,12 @@ function equal(a: unknown, b: unknown): boolean {
   return Object.keys(a).every((k) => equal(a[k], b[k])) && Object.keys(b).every((k) => k in a || b[k] === undefined);
 }
 
-export function reconcileDrawing(before: readonly Layer[], after: readonly Layer[], active: string): DrawMutation {
+export function reconcileDrawing(previous: DrawSnapshot, current: DrawSnapshot): DrawMutation {
   const changes: DrawAtomic[] = [];
+  const before = previous.layers,
+    after = current.layers;
+  const size = current.canvasSize ?? null;
+  if (!sameCanvasSize(previous.canvasSize ?? null, size)) changes.push({ kind: "canvas-size", size });
   const order = before.map((l) => l.id);
   const previousLayers = new Map(before.map((l) => [l.id, l]));
   const remaining = new Set(after.map((l) => l.id));
@@ -87,5 +92,5 @@ export function reconcileDrawing(before: readonly Layer[], after: readonly Layer
     });
     if (old.size || added.length) changes.push({ kind: "edit", layer: l.id, removed: [...old.keys()], added });
   }
-  return { kind: "group", changes, active };
+  return { kind: "group", changes, active: current.active };
 }

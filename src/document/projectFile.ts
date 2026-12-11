@@ -2,6 +2,8 @@ import { BLEND_MODES, PAPERS, type Layer, type Paper, type Stroke } from "../mod
 import { crc32, joinBytes, Reader, transform, Writer } from "../recording/codec/binary";
 import { enumerate, readPaper } from "../recording/codec/drawing";
 import { WIRE } from "../recording/codec/ids";
+import { readCanvasSize, writeCanvasSize } from "../recording/codec/canvas";
+import type { CanvasSize } from "./canvas";
 import {
   invalid,
   MAX_BODY_BYTES,
@@ -17,11 +19,12 @@ export interface DrawingProject {
   layers: readonly Layer[];
   active: string;
   paper: Paper;
+  canvasSize?: CanvasSize | null;
 }
 
 // KARI, CR/LF, Ctrl-Z, LF. All fixed-width fields are little endian.
 const MAGIC = Uint8Array.of(0x4b, 0x41, 0x52, 0x49, 13, 10, 26, 10);
-const VERSION = 1;
+const VERSION = 2;
 const HEADER_BYTES = MAGIC.length + 2 + 3 * 4;
 export const MAX_PROJECT_BYTES = MAX_BODY_BYTES + 128 * 1024;
 const blendModes = new Set<string>(BLEND_MODES);
@@ -80,7 +83,7 @@ function projectError(e: unknown): never {
   throw e;
 }
 
-/** Version 1 stores a checksummed raw-DEFLATE payload containing complete ordered layers and their strokes. */
+/** Version 2 adds document dimensions to the version 1 layer and stroke payload. */
 export async function encodeProject(project: DrawingProject): Promise<Uint8Array<ArrayBuffer>> {
   try {
     if (!project.layers.length || project.layers.length > PROJECT_LAYERS) invalid("invalid layer count");
@@ -91,6 +94,7 @@ export async function encodeProject(project: DrawingProject): Promise<Uint8Array
       sequences = new Set<number>();
     const meta = new Writer();
     meta.byte(WIRE.paper[project.paper]);
+    if (project.canvasSize !== undefined) writeCanvasSize(meta, project.canvasSize);
     meta.text(project.active);
     meta.uint(project.layers.length);
     body.append(meta);
@@ -109,7 +113,7 @@ export async function encodeProject(project: DrawingProject): Promise<Uint8Array
     const packed = await transform(bytes, false, MAX_PROJECT_BYTES - HEADER_BYTES);
     const header = new Writer();
     header.raw(MAGIC);
-    header.u16(VERSION);
+    header.u16(project.canvasSize === undefined ? 1 : VERSION);
     header.u32(bytes.length);
     header.u32(packed.length);
     header.u32(crc32(packed));
@@ -127,7 +131,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<DrawingProject> 
     const file = new Reader(bytes);
     file.raw(MAGIC.length);
     const version = file.u16();
-    if (version !== VERSION) throw new Error("Unsupported KariDraw project version " + version + ".");
+    if (version !== 1 && version !== VERSION) throw new Error("Unsupported KariDraw project version " + version + ".");
     const expanded = file.u32(),
       stored = file.u32(),
       checksum = file.u32();
@@ -140,6 +144,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<DrawingProject> 
     const r = new Reader(data),
       ctx = projectContext();
     const paper = readPaper(r),
+      canvasSize = version >= 2 ? readCanvasSize(r) : undefined,
       active = r.text(),
       n = r.uint(PROJECT_LAYERS);
     if (!n || n > r.left) invalid("invalid layer count");
@@ -162,7 +167,7 @@ export async function decodeProject(bytes: Uint8Array): Promise<DrawingProject> 
     }
     if (r.left) invalid("unexpected data at end of project");
     if (!ids.has(active)) invalid("active layer is missing");
-    return { layers, active, paper };
+    return { layers, active, paper, ...(canvasSize !== undefined && { canvasSize }) };
   } catch (e) {
     return projectError(e);
   }

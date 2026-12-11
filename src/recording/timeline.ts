@@ -2,8 +2,10 @@ import type { DrawAction, DrawAtomic, DrawEvent, DrawRecording, DrawSnapshot, Dr
 import { LIMITS } from "./codec/binary";
 import { clamp, isTool, STRIDE, type Layer, type Stroke, type Tool } from "../model";
 import type { View } from "../renderer";
+import type { CanvasSize } from "../document/canvas";
 
 export interface PlayerFrame extends DrawSnapshot {
+  canvasSize: CanvasSize | null;
   ui: DrawUi;
   view: View;
   cursor: { x: number; y: number; width: number; tool: Stroke["tool"]; color: string } | null;
@@ -31,6 +33,7 @@ const layerLimit = () =>
 class Drawing {
   layers: Layer[];
   active: string;
+  canvasSize: CanvasSize | null;
   ui: DrawUi;
   view: View;
   private writable = new Map<readonly Stroke[], Stroke[]>();
@@ -41,6 +44,7 @@ class Drawing {
     this.layers = [...frame.layers];
     this.published = frame.layers;
     this.active = frame.active;
+    this.canvasSize = frame.canvasSize;
     this.ui = frame.ui;
     this.view = frame.view;
   }
@@ -48,12 +52,25 @@ class Drawing {
   frame(): PlayerFrame {
     this.writable.clear();
     this.published ??= [...this.layers];
-    return { layers: this.published, active: this.active, ui: this.ui, view: this.view, cursor: null };
+    return {
+      layers: this.published,
+      active: this.active,
+      canvasSize: this.canvasSize,
+      ui: this.ui,
+      view: this.view,
+      cursor: null,
+    };
   }
 
   apply(change: Change, inverse = false): Mutation | undefined {
-    if (change.kind !== "ui" && change.kind !== "view") this.published = null;
+    if (change.kind !== "ui" && change.kind !== "view" && change.kind !== "canvas-size") this.published = null;
     switch (change.kind) {
+      case "canvas-size": {
+        const before = this.canvasSize;
+        this.canvasSize = change.size;
+        if (inverse) return { kind: "canvas-size", size: before };
+        break;
+      }
       case "group": {
         const active = this.active;
         const reverse: Atomic[] = [];
@@ -185,7 +202,13 @@ function initialFrame(file: DrawRecording): PlayerFrame {
     layers: [{ id: "layer-1", name: "Layer 1", visible: true, opacity: 1, strokes: [] }],
     active: "layer-1",
   };
-  return { ...first, ui: { paper: file.meta.paper, dark: file.meta.dark }, view: file.meta.view, cursor: null };
+  return {
+    ...first,
+    canvasSize: first.canvasSize ?? null,
+    ui: { paper: file.meta.paper, dark: file.meta.dark },
+    view: file.meta.view,
+    cursor: null,
+  };
 }
 
 function indexActions(events: readonly DrawEvent[], initial: PlayerFrame, period: number) {

@@ -1,13 +1,13 @@
 export type Bytes = Uint8Array<ArrayBuffer>;
 export const LIMITS = {
-  file: 48 * 1024 * 1024,
-  expanded: 64 * 1024 * 1024,
-  chunk: 24 * 1024 * 1024,
+  file: 132 * 1024 * 1024,
+  expanded: 160 * 1024 * 1024,
+  chunk: 128 * 1024 * 1024,
   chunks: 65_536,
   points: 1_100_000,
   pointsPerStroke: 64_000,
-  pixels: 6_000_000,
-  patchSide: 4096,
+  pixels: 64_000_000,
+  paintPixels: 6_000_000,
   events: 160_000,
   strokes: 55_000,
   removed: 220_000,

@@ -57,6 +57,8 @@ const groups: { title: string; keys: [string, string][] }[] = [
     title: "Drawing",
     keys: [
       ["New · open drawing", `${mod}+N · ${mod}+O`],
+      ["Canvas size", `${mod}+Alt+C`],
+      ["Import image", `${mod}+Shift+I`],
       ["Save · save as", `${mod}+S · ${mod}+Shift+S`],
       ["Undo · redo", `${mod}+Z · ${mod}+Shift+Z`],
       ["New layer", `${mod}+Shift+N`],

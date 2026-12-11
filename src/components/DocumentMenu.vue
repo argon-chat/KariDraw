@@ -16,6 +16,8 @@ const { strokeCount, documentBusy } = book;
 const icons: Record<string, IconName> = {
   "karidraw/new-drawing": "page",
   "karidraw/open-project": "folder",
+  "karidraw/import-image": "image",
+  "karidraw/canvas-size": "fit",
   "karidraw/save-project": "save",
   "karidraw/save-project-as": "copy",
   "karidraw/load-sample": "flower",

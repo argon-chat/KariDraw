@@ -117,7 +117,7 @@ test("recovery preserves unchanged strokes and records only the document differe
     { ...other, name: "Wash", strokes: [line(3)] },
     { ...start, strokes: [line(2)] },
   ];
-  const change = reconcileDrawing([start, other], end, "layer-2");
+  const change = reconcileDrawing({ layers: [start, other], active: start.id }, { layers: end, active: "layer-2" });
   expect(change.kind).toBe("group");
   if (change.kind !== "group") throw new Error("Expected a delta group.");
   expect(change.changes.filter((s) => s.kind === "edit").flatMap((s) => s.added.map((s) => s.seq))).toEqual([3]);

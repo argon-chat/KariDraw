@@ -1,9 +1,11 @@
 import type { DrawAtomic, DrawMutation } from "../recording/events";
 import type { Layer, Stroke } from "../model";
+import type { CanvasSize } from "./canvas";
 
 export type Properties = Partial<Pick<Layer, "visible" | "alphaLocked" | "clipping" | "blendMode">>;
 export type Copies = NonNullable<Extract<DrawAtomic, { kind: "edit" }>["copies"]>;
 export type AtomicCommand =
+  | { kind: "canvas-size"; from: CanvasSize | null; to: CanvasSize | null }
   | { kind: "edit"; layer: string; removed: readonly Stroke[]; added: readonly Stroke[]; copies?: Copies }
   | { kind: "add-layer"; layer: Layer; index: number }
   | { kind: "delete-layer"; layer: Layer; index: number }
@@ -18,6 +20,8 @@ export type Command =
 
 function atomic(c: AtomicCommand, forward: boolean, stroke: boolean): DrawAtomic {
   switch (c.kind) {
+    case "canvas-size":
+      return { kind: "canvas-size", size: forward ? c.to : c.from };
     case "edit": {
       if (stroke && forward) return { kind: "stroke", layer: c.layer, strokes: c.added };
       const copies = forward ? c.copies : undefined;
@@ -50,6 +54,8 @@ function atomic(c: AtomicCommand, forward: boolean, stroke: boolean): DrawAtomic
   }
 }
 export function commandMutation(command: Command, forward: boolean, stroke = false): DrawMutation {
+  // SKEV 2.0 skips unknown members but retains the group as a history step for the following undo or redo.
+  if (command.kind === "canvas-size") return { kind: "group", changes: [atomic(command, forward, false)] };
   if (command.kind !== "group") return atomic(command, forward, stroke);
   const steps = forward ? command.steps : [...command.steps].reverse();
   return {

@@ -135,7 +135,7 @@ const one = "layer-1",
 const lower = { id: one, name: "墨", visible: true, opacity: 1, strokes: [] };
 const upper = {
   id: two,
-  name: "Линия",
+  name: "Outline",
   visible: true,
   opacity: 32768 / 65535,
   blendMode: "multiply" as const,
@@ -202,7 +202,7 @@ const data: DrawEvent[] = [
   { at: 248, kind: "delete-layer", id: two },
 ];
 export const fixture: DrawRecording = {
-  meta: { width: 1920, height: 1080, view, paper: "dots", dark: true, seed: 0xabcdef01, author: "Ира", title: "Ink" },
+  meta: { width: 1920, height: 1080, view, paper: "dots", dark: true, seed: 0xabcdef01, author: "Iris", title: "Ink" },
   initial: { layers: [lower], active: one },
   events: data,
   duration: 255,
@@ -213,7 +213,7 @@ export const fixture: DrawRecording = {
 export async function encodeFixture(value = fixture) {
   const table = new LayerTable();
   return joinBytes([
-    recordingHeader(value.protected, value.created, value.version),
+    recordingHeader(value.protected, value.created, value.version, 0),
     metaChunk(value.meta),
     ...(value.initial ? [await snapshotChunk(value.initial, table)] : []),
     await eventsChunk(value.events, 0, table),

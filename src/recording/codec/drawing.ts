@@ -1,4 +1,12 @@
-import type { BlendMode, Layer, Paper, RasterPatch, Stroke } from "../../model";
+import type { BlendMode, Layer, Paper, RasterPatch, Stroke, Tool } from "../../model";
+import {
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_PIXELS,
+  MAX_IMAGE_SIDE,
+  MAX_PAINT_BYTES,
+  MAX_PAINT_PIXELS,
+  MAX_PAINT_SIDE,
+} from "../../document/rasterLimits";
 import type { View } from "../../renderer";
 import { coordinate16, fraction16, pressure12 } from "../../precision";
 import { pigmentDabCount } from "../../pigments";
@@ -10,6 +18,7 @@ export interface Budget {
   points: number;
   strokes: number;
   pixels: number;
+  paintPixels: number;
   dabs: number;
   records: number;
   copies: number;
@@ -21,6 +30,7 @@ export const budget = (): Budget => ({
   points: LIMITS.points,
   strokes: LIMITS.strokes,
   pixels: LIMITS.pixels,
+  paintPixels: LIMITS.paintPixels,
   dabs: LIMITS.dabs,
   records: LIMITS.events,
   copies: LIMITS.strokes,
@@ -171,8 +181,8 @@ export function readColumns(r: Reader, ctx: Context, stride: 2 | 7, expectedCoun
   return p;
 }
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-function readPng(r: Reader, w: number, h: number, ctx: Context) {
-  const n = r.uint(LIMITS.chunk),
+function readPng(r: Reader, w: number, h: number, ctx: Context, byteLimit: number) {
+  const n = r.uint(byteLimit),
     data = r.raw(n);
   if (n < 57 || !pngSignature.every((v, i) => data[i] === v)) return bad("invalid PNG signature");
   const pixels = w * h;
@@ -220,17 +230,30 @@ export function patch(w: Writer, p: RasterPatch) {
   if (p.coveragePng) w.block(p.coveragePng);
   if (p.transform) for (const v of p.transform) w.float(v);
 }
-export function readPatch(r: Reader, ctx: Context): RasterPatch {
+export function readPatch(r: Reader, ctx: Context, tool: Tool): RasterPatch {
   const x = r.sint() / 16,
     y = r.sint() / 16,
-    width = r.uint(LIMITS.patchSide),
-    height = r.uint(LIMITS.patchSide),
+    width = r.uint(MAX_IMAGE_SIDE),
+    height = r.uint(MAX_IMAGE_SIDE),
     flags = r.byte();
-  if (!width || !height || flags > 7 || width * height > 2_500_000) bad("invalid raster dimensions");
-  const png = readPng(r, width, height, ctx);
+  const image = tool === "bucket" && (flags & 3) === 0;
+  if (
+    !width ||
+    !height ||
+    flags > 7 ||
+    width * height > (image ? MAX_IMAGE_PIXELS : MAX_PAINT_PIXELS) ||
+    (!image && (width > MAX_PAINT_SIDE || height > MAX_PAINT_SIDE))
+  )
+    bad("invalid raster dimensions");
+  if (!image) {
+    ctx.budget.paintPixels -= width * height * (1 + Number(!!(flags & 1)) + Number(!!(flags & 2)));
+    if (ctx.budget.paintPixels < 0) bad("paint sample pixel limit");
+  }
+  const byteLimit = image ? MAX_IMAGE_BYTES : MAX_PAINT_BYTES;
+  const png = readPng(r, width, height, ctx, byteLimit);
   const p: RasterPatch = { x, y, width, height, png };
-  if (flags & 1) p.darkPng = readPng(r, width, height, ctx);
-  if (flags & 2) p.coveragePng = readPng(r, width, height, ctx);
+  if (flags & 1) p.darkPng = readPng(r, width, height, ctx, byteLimit - png.length);
+  if (flags & 2) p.coveragePng = readPng(r, width, height, ctx, byteLimit - png.length - (p.darkPng?.length ?? 0));
   if (Math.abs(x) > 2 ** 31 || Math.abs(y) > 2 ** 31) bad("raster origin out of range");
   if (flags & 4) {
     const a = r.float(),
@@ -317,7 +340,7 @@ function readStroke(r: Reader, ctx: Context): Stroke {
       s.contours.push(p);
     }
   }
-  if (flags & 8) s.patch = readPatch(r, ctx);
+  if (flags & 8) s.patch = readPatch(r, ctx, tool);
   if (flags & 16) {
     const n = r.uint(16);
     s.scope = [];
